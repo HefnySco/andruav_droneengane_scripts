@@ -75,7 +75,7 @@ VIDEO_HEIGHT="${DE_VIDEO_HEIGHT:-480}"
 VIDEO_FRAMERATE="${DE_VIDEO_FRAMERATE:-120}"
 
 FFMPEG_COMMAND="ffmpeg -hide_banner -loglevel ${FFMPEG_LOGLEVEL} \
-  -f lavfi -i testsrc2=size=${VIDEO_WIDTH}x${VIDEO_HEIGHT}:rate=${VIDEO_FRAMERATE} \
+  -re -f lavfi -i testsrc2=size=${VIDEO_WIDTH}x${VIDEO_HEIGHT}:rate=${VIDEO_FRAMERATE} \
   -pix_fmt yuyv422 -c:v rawvideo -f v4l2 \"${TARGET_DEVICE}\""
 
 RESTART_DELAY="${DE_TEST_STREAM_RESTART_DELAY:-0.25}"
