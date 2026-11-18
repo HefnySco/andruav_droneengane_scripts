@@ -93,8 +93,13 @@ Inputs and behavior:
   - `./sh_package_modules.sh <version>` → package all modules with explicit version (e.g., `v3.1.0`)
   - `./sh_package_modules.sh <module>` → package only `<module>` with date-based version (`YYYYMMDD`)
   - `./sh_package_modules.sh <version> <module>` → package only `<module>` with explicit version
-- Source root: `/home/pi/drone_engage_binary`
-- Output dir: `/home/pi/drone_engage_output/releases/`
+- Source root: `/home/pi/drone_engage_binary` (override: `DE_RELEASE_SRC_ROOT`)
+- Output dir: `/home/pi/drone_engage_output/releases/` (override: `DE_RELEASE_OUT_DIR`)
+- Sim separation gate (no option to skip):
+  - Runs on every staged file of every module before the first `tar` call, so a refusal leaves no tarball and no `_LATEST` file for any module.
+  - A file named `*_sim` or `*_sim.*` refuses the run.
+  - Every file that starts with the ELF magic is scanned by `check_no_sim.sh` (found via `DE_CHECK_NO_SIM`, else `$HOME/de_code/droneengage_common/tools/check_no_sim.sh`); a missing tool also refuses the run.
+  - `test_release_gate.sh` exercises the gate with fake ELF files (no compiler needed).
 - Produces, per module:
   - `<module>_<version>.tar.gz`
   - `<module>_<version>.sha256`
