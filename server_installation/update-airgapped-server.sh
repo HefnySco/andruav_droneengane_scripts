@@ -1,3 +1,11 @@
+# RETIRED - do not use.
+# This script is the old Node/pm2 update path for the airgapped server Pi.
+# The Pi now runs the Rust stack under systemd (/opt/droneengage, units
+# de_auth, de_comm, de_storage, de_udp_relay); the pm2 apps are stopped on
+# purpose. Use sh_update_de_servers.sh in this directory instead - the
+# canonical copy lives on the Pi as /home/pi/scripts/sh_update_de_servers.sh.
+# Kept here for history only.
+
 RED='\033[1;31m'
 GREEN='\033[1;32m'
 YELLOW='\033[1;33m'
