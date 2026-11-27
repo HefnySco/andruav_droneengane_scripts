@@ -74,11 +74,6 @@ if [ "$DRY_RUN" = 1 ]; then
     exit 0
 fi
 
-log_info "recording the sync version"
-SOURCE_COMMIT=$(git -C "$BOOKWORM_DIR" rev-parse --short HEAD 2>/dev/null || echo no-git)
-SYNC_STAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-run_remote "mkdir -p ~/drone_engage/.versions; printf '%s\n' '$SOURCE_COMMIT $SYNC_STAMP' > ~/scripts/.scripts_sync_version; printf '%s\n' '$SOURCE_COMMIT' > ~/drone_engage/.versions/scripts.version; cat ~/scripts/.scripts_sync_version"
-
 log_info "building camera_manager_wrapper on the Pi"
 run_remote "cd ~/scripts/wrapper && cp -f camera_manager_wrapper camera_manager_wrapper.pre_sync_bak 2>/dev/null || true; g++ camera_manager_wrapper.cpp -o camera_manager_wrapper.new -pthread && mv camera_manager_wrapper.new camera_manager_wrapper && chmod +x camera_manager_wrapper && ./camera_manager_wrapper -v | head -5"
 
@@ -117,4 +112,9 @@ run_remote "for s in de_capture de_camera de_tracker de_camera_rpi_cam de_camera
 
 log_info "wrapper verification"
 run_remote "cd ~/scripts/wrapper && file camera_manager_wrapper && ./camera_manager_wrapper -v | head -5"
+
+log_info "recording the sync version"
+SOURCE_COMMIT=$(git -C "$BOOKWORM_DIR" rev-parse --short HEAD 2>/dev/null || echo no-git)
+SYNC_STAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+run_remote "mkdir -p ~/drone_engage/.versions; printf '%s\n' '$SOURCE_COMMIT $SYNC_STAMP' > ~/scripts/.scripts_sync_version; printf '%s\n' '$SOURCE_COMMIT' > ~/drone_engage/.versions/scripts.version; cat ~/scripts/.scripts_sync_version"
 log_info "sync complete"
