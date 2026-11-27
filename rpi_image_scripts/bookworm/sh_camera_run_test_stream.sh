@@ -8,6 +8,9 @@
 #   Generates an FFmpeg test pattern (testsrc2, 640x480 @ 120fps) and forwards
 #   it as raw video to the v4l2loopback virtual camera labeled "test_stream".
 #
+#   LEGACY PATH (CA-0060): feeds a virtual camera, never a physical one -
+#   kept for debug and the legacy camera_manager_wrapper modes.
+#
 # Arguments:
 #   None.
 #

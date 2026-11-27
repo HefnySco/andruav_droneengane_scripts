@@ -1,0 +1,24 @@
+[Unit]
+Description=Drone Engage Capture - owns the cameras, serves the frame bus Ver 1.0
+After=network.target multi-user.target
+Documentation=https://droneengage.com
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=/home/pi/drone_engage/de_capture
+ExecStart=/home/pi/drone_engage/de_capture/de_capture -c /home/pi/drone_engage/de_capture/de_capture.config.module.json
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=10
+
+# No PrivateTmp here: the channel sockets live under /tmp/de_capture and
+# must stay visible to the consumer units (de_camera, de_tracker).
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=de_capture
+
+[Install]
+WantedBy=multi-user.target

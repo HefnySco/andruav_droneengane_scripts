@@ -33,6 +33,10 @@ kill_matching() {
     done
 }
 
+# de_capture owns the cameras on the default path; killing it frees them
+# for the legacy rpicam-vid/ffmpeg pipeline started after this script.
+kill_matching de_capture
+kill_matching framebus_to_v4l2
 kill_matching de_yolo_generic
 kill_matching rpicam-vid
 kill_matching de_tracker

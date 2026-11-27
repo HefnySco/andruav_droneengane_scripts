@@ -44,20 +44,29 @@ exit via a `trap`.
 
 ## Camera Pipeline
 
-- `sh_camera_run_rpi_camera.sh [postprocess_file]` — Streams from RPi
-  camera via `rpicam-vid` → `ffmpeg` → v4l2loopback virtual camera
-  (`DE-RPI`). Uses `--nopreview` to disable on-screen display and save
-  GPU/CPU resources on headless operation. Optionally attaches a
-  post-processing JSON (e.g., IMX500 MobileNet SSD).
-- `sh_camera_create_named_vc.sh` — Loads `v4l2loopback` with 8 named
-  virtual cameras (DE-CAM1, DE-CAM2, DE-TRK, DE-RPI, DE-THERMAL, DE-AI,
-  DE-GIMBAL, test_stream).
-- `sh_kill_all_camera_apps.sh` — Kills rpicam-vid, de_tracker,
-  de_ai_tracker, de_camera, de_yolo_generic processes.
-- `sh_camera_run_gimbal_camera.sh` — Gimbal RTSP → ffmpeg → v4l2loopback.
-- `sh_camera_run_test_stream.sh` — ffmpeg `testsrc2` pattern →
+Default path (CA-0060): `de_capture` owns each physical camera and
+publishes frames on the frame bus (`/tmp/de_capture/<channel>.sock`).
+`de_camera` and `de_tracker` consume channels `stream`/`trk` — no
+v4l2loopback, no rpicam-vid, no ffmpeg. Units `de_capture.service`,
+`de_tracker.service` plus the existing `de_camera.service` run it.
+
+Legacy path (kept for `imx_ai`, `teststream`, `legacy:<mode>` override):
+`rpicam-vid` → `ffmpeg` → `v4l2loopback` virtual cameras.
+
+- `sh_camera_run_rpi_camera.sh [postprocess_file]` — **LEGACY** feeder.
+  Refuses while `de_capture` is active. Uses `--nopreview` to disable
+  on-screen display and save GPU/CPU resources on headless operation.
+  Optionally attaches a post-processing JSON (e.g., IMX500 MobileNet SSD).
+- `sh_camera_create_named_vc.sh` — **LEGACY**. Loads `v4l2loopback` with
+  8 named virtual cameras (DE-CAM1, DE-CAM2, DE-TRK, DE-RPI, DE-THERMAL,
+  DE-AI, DE-GIMBAL, test_stream).
+- `sh_kill_all_camera_apps.sh` — Kills rpicam-vid, de_capture, de_tracker,
+  de_ai_tracker, de_camera, framebus_to_v4l2, de_yolo_generic processes.
+- `sh_camera_run_gimbal_camera.sh` — **LEGACY** Gimbal RTSP → ffmpeg →
+  v4l2loopback.
+- `sh_camera_run_test_stream.sh` — **LEGACY** ffmpeg `testsrc2` pattern →
   v4l2loopback virtual camera `test_stream` (synthetic test feed).
-- `sh_camera_senxor_thermal_run_on_vc.sh` — Thermal sensor pipeline.
+- `sh_camera_senxor_thermal_run_on_vc.sh` — **LEGACY** thermal pipeline.
 
 ### Kernel Note (IMX500)
 
@@ -101,14 +110,17 @@ And hold the kernel package: `sudo apt-mark hold raspberrypi-kernel`.
 ### RPI Camera (`de_camera_*`)
 
 - `de_cam_control.sh {<camera_service>|restart|stop|disable}` — Wrapper
-  that dispatches RPI camera actions. Enabling a mode stops and disables
-  any other camera mode first (only one can run at a time). Modes:
+  that dispatches RPI camera actions. Modes:
   `de_camera_rpi_cam.service`, `de_camera_imx_ai.service`,
-  `de_camera_tracker.service`, `de_camera_teststream.service`
-  (`camera_manager_wrapper -s` — runs only the `test_stream` ffmpeg feed
-  and `de_camera` with `de_camera.config.module.teststream.json`).
+  `de_camera_tracker.service`, `de_camera_teststream.service`.
 - `enable_and_restart_rpi_cam.sh [service]` — Enables and starts one
-  camera mode, disabling conflicting modes first.
+  camera mode. CA-0060: each mode maps to a unit set —
+  `de_camera_rpi_cam.service` → `de_capture` + `de_camera` (frame bus);
+  `de_camera_tracker.service` → + `de_tracker`; `de_camera_imx_ai.service`
+  and `de_camera_teststream.service` → legacy `camera_manager_wrapper`
+  units (rpicam-vid needs the IMX500 postprocess arg / the ffmpeg
+  testsrc feed has no de_capture backend). Conflicting units stop first.
+  Prefix a mode with `legacy:` to force the old unit.
 - `restart_rpi_cam.sh` — Restarts the currently active camera mode
   (autostart unchanged).
 - `stop_rpi_cam_only.sh` — Stops all camera modes (autostart unchanged,

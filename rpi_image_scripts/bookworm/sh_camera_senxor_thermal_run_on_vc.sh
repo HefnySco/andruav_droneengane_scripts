@@ -1,5 +1,11 @@
 #!/bin/bash
 
+# sh_camera_senxor_thermal_run_on_vc.sh - thermal sensor -> ffmpeg ->
+# v4l2loopback virtual camera "DE-THERMAL".
+#
+# LEGACY PATH (CA-0060): feeds a virtual camera, never the Raspberry Pi
+# camera - kept for debug and the legacy camera_manager_wrapper modes.
+
 # Color definitions for terminal output
 RED='\033[1;31m'
 GREEN='\033[1;32m'

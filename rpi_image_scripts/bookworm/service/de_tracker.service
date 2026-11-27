@@ -1,0 +1,24 @@
+[Unit]
+Description=Drone Engage Object Tracker Ver 1.0
+After=network.target multi-user.target de_capture.service
+Documentation=https://droneengage.com
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=/home/pi/drone_engage/de_tracking
+ExecStart=/home/pi/drone_engage/de_tracking/de_tracker -c /home/pi/drone_engage/de_tracking/de_tracker.config.module.json
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=10
+
+# No PrivateTmp here: with camera.source=framebus the tracker reads the
+# de_capture channel socket under /tmp/de_capture.
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=de_tracker
+
+[Install]
+WantedBy=multi-user.target

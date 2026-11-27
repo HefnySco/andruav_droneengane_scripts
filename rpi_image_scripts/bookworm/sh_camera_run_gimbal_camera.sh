@@ -8,6 +8,9 @@
 #   Streams frames from a gimbal RTSP source and forwards them via FFmpeg to
 #   the v4l2loopback virtual camera labeled "DE-GIMBAL".
 #
+#   LEGACY PATH (CA-0060): feeds a virtual camera, never a physical one -
+#   kept for debug and the legacy camera_manager_wrapper modes.
+#
 # Arguments:
 #   rtsp_url (optional)
 #       RTSP stream URL. If omitted, DEFAULT_RTSP_URL is used.

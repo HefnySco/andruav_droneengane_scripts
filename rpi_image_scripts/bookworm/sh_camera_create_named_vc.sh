@@ -1,5 +1,13 @@
 #!/bin/bash
 
+# sh_camera_create_named_vc.sh - loads v4l2loopback with the named
+# DroneEngage virtual cameras.
+#
+# LEGACY PATH (CA-0060): the default camera path is de_capture + the frame
+# bus and loads no v4l2loopback module. This script stays for the legacy
+# camera_manager_wrapper modes and for the framebus_to_v4l2 debug bridge,
+# which needs a virtual device while de_capture is running.
+
 # --- Configuration ---
 NUM_DEVICES=8
 VIDEO_NR="2,3,4,5,6,7,8,9"
