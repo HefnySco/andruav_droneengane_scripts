@@ -17,9 +17,25 @@
 # camera_manager_wrapper unit for debug or fallback.
 #
 # Only one of these can safely run at a time (they all drive the same
-# physical camera), so this script always disables and stops the other
-# camera modes - and de_capture itself for a legacy mode - before enabling
-# and starting the requested one.
+# physical camera), so this script always disables and stops the
+# conflicting camera units before enabling and starting the requested
+# one. The de_capture units are always stopped - a running de_capture
+# holds the physical camera. For the wrapper camera units the stop list
+# depends on the path: a legacy: mode stops only the old ALL_CAM_SERVICES
+# list, as the old script did, so gimbal, perceive, yolo and senxor units
+# keep running (the legacy path loads v4l2loopback for them). A new-path
+# mode also stops those units, because de_capture loads no v4l2loopback
+# and they cannot run without it.
+#
+# Note: when a wrapper unit starts or stops, camera_manager_wrapper runs
+# sh_kill_all_camera_apps.sh, which kills every process whose cmdline
+# matches 'de_camera' or 'camera_manager_wrapper'. This script's own
+# cmdline contains the mode name, so it re-execs itself with a clean
+# argv and passes the mode name in an env var instead.
+
+if [ -z "$DE_CAM_CLEAN_ARGV" ]; then
+    DE_CAM_CLEAN_ARGV=1 DE_CAM_MODE_ARG="${1:-}" exec bash "$0"
+fi
 
 # Color definitions for terminal output
 RED='\033[1;31m'
@@ -59,7 +75,7 @@ is_capture_unit() {
     return 1
 }
 
-TARGET_SERVICE="${1:-de_camera_rpi_cam.service}"
+TARGET_SERVICE="${DE_CAM_MODE_ARG:-de_camera_rpi_cam.service}"
 
 # "legacy:<mode>" forces the old wrapper unit - debug and fallback only.
 FORCE_LEGACY=false
@@ -91,8 +107,17 @@ else
     echo -e "${BLUE}legacy path: camera_manager_wrapper (rpicam-vid | ffmpeg | v4l2loopback).${NC}"
 fi
 
-# Disable and stop every conflicting camera unit first.
-for s in "${LEGACY_CAM_SERVICES[@]}" "${CAPTURE_UNITS[@]}"; do
+# Disable and stop every conflicting camera unit first. A legacy: mode
+# stops only the old ALL_CAM_SERVICES list plus the de_capture units; a
+# new-path mode stops the wider LEGACY_CAM_SERVICES list plus the
+# de_capture units (see the header comment for why).
+if [ "$FORCE_LEGACY" = true ]; then
+    STOP_LIST=("${ALL_CAM_SERVICES[@]}" "${CAPTURE_UNITS[@]}")
+else
+    STOP_LIST=("${LEGACY_CAM_SERVICES[@]}" "${CAPTURE_UNITS[@]}")
+fi
+STOPPED_UNITS=()
+for s in "${STOP_LIST[@]}"; do
     skip=false
     for u in $UNIT_SET; do
         [ "$s" = "$u" ] && skip=true
@@ -101,7 +126,22 @@ for s in "${LEGACY_CAM_SERVICES[@]}" "${CAPTURE_UNITS[@]}"; do
         echo -e "${BLUE}Disabling and stopping ${s} (conflicting camera mode)...${NC}"
         sudo systemctl disable "$s" 2>/dev/null
         sudo systemctl stop "$s" 2>/dev/null
+        STOPPED_UNITS+=("$s")
     fi
+done
+
+# Wait until the stopped units are really down before the new set opens
+# the camera. When a wrapper unit stops, the kill sweep can kill the
+# stop client; the systemd stop still completes, so give it a moment.
+for i in 1 2 3 4 5 6 7 8 9 10; do
+    STILL_UP=false
+    for s in "${STOPPED_UNITS[@]}"; do
+        if sudo systemctl is-active --quiet "$s" 2>/dev/null; then
+            STILL_UP=true
+        fi
+    done
+    [ "$STILL_UP" = false ] && break
+    sleep 2
 done
 
 # Enable and start the requested unit set, in order (de_capture first so the
@@ -112,8 +152,23 @@ for u in $UNIT_SET; do
     if sudo systemctl unmask "$u" && sudo systemctl enable "$u" && sudo systemctl start "$u"; then
         echo -e "${GREEN}${u} enabled and started successfully.${NC}"
     else
-        echo -e "${RED}Failed to enable and start ${u}.${NC}"
-        FAILED=true
+        # The start client can be killed by camera_manager_wrapper's kill
+        # sweep while the unit still comes up - probe the real state for
+        # up to 20 s before calling it failed.
+        PROBED=false
+        for i in 1 2 3 4 5 6 7 8 9 10; do
+            sleep 2
+            if sudo systemctl is-active --quiet "$u" 2>/dev/null; then
+                PROBED=true
+                break
+            fi
+        done
+        if [ "$PROBED" = true ]; then
+            echo -e "${GREEN}${u} enabled and started successfully.${NC}"
+        else
+            echo -e "${RED}Failed to enable and start ${u}.${NC}"
+            FAILED=true
+        fi
     fi
 done
 

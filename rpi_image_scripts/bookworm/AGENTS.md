@@ -119,10 +119,20 @@ And hold the kernel package: `sudo apt-mark hold raspberrypi-kernel`.
   `de_camera_tracker.service` → + `de_tracker`; `de_camera_imx_ai.service`
   and `de_camera_teststream.service` → legacy `camera_manager_wrapper`
   units (rpicam-vid needs the IMX500 postprocess arg / the ffmpeg
-  testsrc feed has no de_capture backend). Conflicting units stop first.
-  Prefix a mode with `legacy:` to force the old unit.
-- `restart_rpi_cam.sh` — Restarts the currently active camera mode
-  (autostart unchanged).
+  testsrc feed has no de_capture backend). Conflicting units stop first:
+  the de_capture units always (a running de_capture holds the physical
+  camera); plus the wider `LEGACY_CAM_SERVICES` list for a new-path mode
+  (gimbal, perceive, yolo and senxor need v4l2loopback, which the new
+  path does not load); or only the old `ALL_CAM_SERVICES` list for a
+  `legacy:` mode (the wrapper loads v4l2loopback, so those units keep
+  running, as the old script did). Prefix a mode with `legacy:` to force
+  the old unit.
+- `restart_rpi_cam.sh` — Restarts the full unit set of the selected
+  camera mode (autostart unchanged). The enabled units select the mode;
+  stopped units of the set are started again (e.g. `de_camera.service`
+  after `stop_droneengage_services.sh`). Units restart in start order,
+  `de_capture` first. When nothing is enabled, running units select the
+  mode. `de_capture` is never left active while `de_camera` is inactive.
 - `stop_rpi_cam_only.sh` — Stops all camera modes (autostart unchanged,
   resume on reboot).
 - `stop_rpi_cam.sh` — Stops and disables all camera modes.
