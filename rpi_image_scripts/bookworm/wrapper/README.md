@@ -1,5 +1,7 @@
 # Camera Manager Wrapper
 
+> **Legacy / development path.** `de_capture` is the only deployment method for the camera pipeline — every release camera mode runs the `de_capture`/`de_camera`/`de_tracker`/`de_perceive` systemd units and none starts this wrapper. The wrapper and its `de_camera_*` units stay available through the `legacy:` override of `enable_and_restart_rpi_cam.sh` for development and fallback.
+
 This folder contains a C++ wrapper application for managing DroneEngage camera and tracking modules on Raspberry Pi. The wrapper orchestrates the startup, monitoring, and graceful shutdown of multiple camera-related processes.
 
 ## Files

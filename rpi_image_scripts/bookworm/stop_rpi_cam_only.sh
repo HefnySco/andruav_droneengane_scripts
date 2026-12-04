@@ -3,7 +3,8 @@
 #
 # Stops all RPI camera mode services without disabling them, so they will
 # resume on the next reboot if autostart is enabled. Covers both paths:
-#   de_capture path: de_capture.service, de_camera.service, de_tracker.service
+#   de_capture path: de_capture.service, de_camera.service, de_tracker.service,
+#                    de_perceive.service
 #   legacy path:     de_camera_rpi_cam.service, de_camera_imx_ai.service,
 #                    de_camera_tracker.service, de_camera_teststream.service
 #                    and the other camera_manager_wrapper camera units.
@@ -27,7 +28,7 @@ log_error() {
     echo -e "${RED}[ERROR]${NC} $1"
 }
 
-MANAGED_UNITS=(de_capture.service de_camera.service de_tracker.service de_camera_rpi_cam.service de_camera_imx_ai.service de_camera_tracker.service de_camera_teststream.service de_camera_perceive.service de_camera_gimbal.service de_camera_golbal_yolo.service de_pysenxor_stream.service)
+MANAGED_UNITS=(de_capture.service de_camera.service de_tracker.service de_perceive.service de_camera_rpi_cam.service de_camera_imx_ai.service de_camera_tracker.service de_camera_teststream.service de_camera_perceive.service de_camera_gimbal.service de_camera_golbal_yolo.service de_pysenxor_stream.service)
 
 log_warn "Stopping all Drone Camera RPI services (autostart unchanged)..."
 

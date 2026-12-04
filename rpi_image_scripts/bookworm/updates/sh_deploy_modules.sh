@@ -30,9 +30,10 @@ declare -A DEPLOY_DIR=(
   [de_tracking]="de_tracking"
   [de_camera]="de_camera"
   [de_capture]="de_capture"
+  [de_perceive]="de_perceive"
 )
 
-ALL_MODULES=(de_comm de_mavlink de_rpi_gpio de_sdr de_tracking de_camera de_capture)
+ALL_MODULES=(de_comm de_mavlink de_rpi_gpio de_sdr de_tracking de_camera de_capture de_perceive)
 
 if [[ "$TARGET" == "all" ]]; then
   MODULES="${ALL_MODULES[*]}"

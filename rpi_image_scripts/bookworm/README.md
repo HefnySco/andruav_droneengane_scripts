@@ -8,7 +8,7 @@ This folder contains helper and management scripts for Raspberry Pi OS (Bookworm
   C++ helper utilities. Contains `updateConfig` — a tool to update DroneEngage JSON config files with username, access code, and server settings. Includes file locking, backup creation, and disk space checks.
 
 - **service/**
-  Systemd service unit files for DroneEngage modules: `de_communicator.service`, `de_mavlink.service`, `de_camera.service`, `de_camera_rpi_cam.service`, `de_camera_tracker.service`, `de_camera_imx_ai.service`, `de_gpio.service`, `de_pysenxor_stream.service`, and `check-and-run.service`.
+  Systemd service unit files for DroneEngage modules: `de_communicator.service`, `de_mavlink.service`, `de_camera.service`, `de_capture.service`, `de_tracker.service`, `de_perceive.service`, `de_camera_rpi_cam.service`, `de_camera_tracker.service`, `de_camera_imx_ai.service`, `de_camera_perceive.service`, `de_camera_teststream.service`, `de_gpio.service`, `de_pysenxor_stream.service`, and `check-and-run.service`. The `de_camera_*` units are the legacy `camera_manager_wrapper` pipeline — development/fallback only; the release camera modes run the `de_capture`/`de_camera`/`de_tracker`/`de_perceive` units.
 
 - **updates/**
   Scripts for configuration backup and OTA updates. See `updates/README.md` for details.
@@ -32,11 +32,11 @@ This folder contains helper and management scripts for Raspberry Pi OS (Bookworm
 - **stop_droneengage_services.sh**
   Stops `de_communicator.service` and `de_mavlink.service`.
 
-- **enable_and_restart_rpi_cam.sh**
-  Unmasks, enables, and starts `de_camera_rpi_cam.service`.
+- **enable_and_restart_rpi_cam.sh [service]**
+  Enables and starts one camera mode. All release modes run through `de_capture` (the only deployment method): `de_camera_rpi_cam.service` → `de_capture` + `de_camera`, `de_camera_tracker.service` → + `de_tracker`, `de_camera_perceive.service` / `de_camera_imx_ai.service` → + `de_tracker` + `de_perceive`. Prefix with `legacy:` to force the old `camera_manager_wrapper` unit (development only).
 
 - **stop_rpi_cam.sh**
-  Stops `de_camera_rpi_cam.service`.
+  Stops and disables all camera modes.
 
 ## Networking (Wi‑Fi)
 - **create_ap.sh**
@@ -52,16 +52,19 @@ This folder contains helper and management scripts for Raspberry Pi OS (Bookworm
   Removes all NetworkManager connections except the hotspot AP (`hotspot`). Useful for cleaning up stale Wi-Fi profiles while preserving the access point configuration.
 
 ## Camera and Video
-- **sh_camera_create_named_vc.sh**
+
+`de_capture` is the only deployment method for the camera pipeline: it owns the physical cameras and serves every consumer (`de_camera`, `de_tracker`, `de_perceive`) over the frame-bus sockets — no v4l2loopback or ffmpeg in any release camera mode. The scripts below are the legacy direct-device path, kept for development only.
+
+- **sh_camera_create_named_vc.sh** *(development only)*
   Loads `v4l2loopback` to create multiple named virtual cameras with labels: `DE-CAM1`, `DE-CAM2`, `DE-TRK`, `DE-RPI`, `DE-THERMAL`.
 
-- **sh_camera_run_rpi_camera.sh**
+- **sh_camera_run_rpi_camera.sh** *(development only)*
   Streams from Raspberry Pi camera using `rpicam-vid` and forwards via `ffmpeg` to the virtual camera labeled `DE-RPI`. Optionally accepts a rpicam post-process JSON.
 
-- **sh_camera_senxor_thermal_run_on_vc.sh**
+- **sh_camera_senxor_thermal_run_on_vc.sh** *(development only)*
   Runs a thermal pipeline (`thermal_toolbox.py`) and pipes frames via `ffmpeg` to the virtual camera labeled `DE-THERMAL`.
 
-- **sh_stream_from_camera.sh**
+- **sh_stream_from_camera.sh** *(development only)*
   Simple GStreamer pipeline from `libcamerasrc` to a v4l2 sink device (e.g., `/dev/video3`).
 
 - **sh_kill_all_camera_apps.sh**
@@ -102,6 +105,6 @@ This folder contains helper and management scripts for Raspberry Pi OS (Bookworm
 ## Notes
 
 - Many scripts require `sudo` and assume specific paths under `/home/pi`.
-- Camera scripts expect `v4l2loopback`, `ffmpeg`, and `rpicam-apps` to be installed.
+- The legacy camera scripts expect `v4l2loopback`, `ffmpeg`, and `rpicam-apps` to be installed (development path only — release modes use `de_capture`).
 - Networking scripts may disrupt connectivity; run from console or be ready to reconnect.
 - See subfolder READMEs for detailed documentation on `updates/`, `wrapper/`, and `c_helpers/`.

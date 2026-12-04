@@ -14,10 +14,12 @@
 # is enabled, running units select the mode (manually started setups).
 #
 # A camera mode is either the de_capture unit set (de_capture.service +
-# de_camera.service [+ de_tracker.service] - the default frame-bus path)
-# or one of the legacy camera_manager_wrapper units:
+# de_camera.service [+ de_tracker.service] [+ de_perceive.service] - the
+# only deployment path) or one of the legacy camera_manager_wrapper units
+# a 'legacy:' selection or a manual start can leave enabled:
 #   de_camera_rpi_cam.service, de_camera_imx_ai.service,
-#   de_camera_tracker.service, de_camera_teststream.service.
+#   de_camera_tracker.service, de_camera_perceive.service,
+#   de_camera_teststream.service.
 
 # Color definitions for terminal output
 RED='\033[0;31m'
@@ -38,9 +40,10 @@ log_error() {
     echo -e "${RED}[ERROR]${NC} $1"
 }
 
-# The wrapper camera mode units (stable interface - the same mode names
-# the cockpit plugin passes to enable_and_restart_rpi_cam.sh).
-ALL_CAM_SERVICES=(de_camera_rpi_cam.service de_camera_imx_ai.service de_camera_tracker.service de_camera_teststream.service)
+# The wrapper camera mode units - detectable when a 'legacy:' selection
+# or a manual enable left one of them enabled (stable interface - the
+# same unit names enable_and_restart_rpi_cam.sh accepts).
+ALL_CAM_SERVICES=(de_camera_rpi_cam.service de_camera_imx_ai.service de_camera_tracker.service de_camera_perceive.service de_camera_teststream.service)
 
 unit_enabled() {
     sudo systemctl is-enabled --quiet "$1" 2>/dev/null
@@ -56,6 +59,10 @@ unit_active() {
 # sets mirror the mode map in enable_and_restart_rpi_cam.sh.
 selected_unit_set() {
     local s
+    if unit_enabled de_perceive.service; then
+        echo "de_capture.service de_camera.service de_tracker.service de_perceive.service"
+        return 0
+    fi
     if unit_enabled de_tracker.service; then
         echo "de_capture.service de_camera.service de_tracker.service"
         return 0
@@ -70,6 +77,10 @@ selected_unit_set() {
             return 0
         fi
     done
+    if unit_active de_perceive.service; then
+        echo "de_capture.service de_camera.service de_tracker.service de_perceive.service"
+        return 0
+    fi
     if unit_active de_tracker.service; then
         echo "de_capture.service de_camera.service de_tracker.service"
         return 0

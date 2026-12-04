@@ -8,6 +8,8 @@ This folder contains scripts used to build, package, upload, and update DroneEng
 - de_rpi_gpio
 - de_tracking
 - de_sdr
+- de_capture
+- de_perceive
 
 
 ## Where to run each script
@@ -69,6 +71,17 @@ Modules:
   - Branch: `master`
   - Deploys to: `~/drone_engage_binary/de_sdr`
   - Verifies with: `de_sdr -v`
+- **sh_build_de_capture.sh**
+  - Repo path: `~/building_code/de_code/droneengage_capture`
+  - Branch: `master`
+  - Deploys to: `~/building_code/drone_engage_binary/de_capture`
+  - Verifies with: `de_capture -v` (and warns when libcamera is not linked)
+- **sh_build_de_perceive.sh**
+  - Repo path: `~/building_code/de_code/droneengage_yolo_ai_generic`
+  - Branch: `master`
+  - Deploys to: `~/building_code/drone_engage_binary/de_perceive`
+  - Verifies with: `de_perceive -v` (ships `yolo11n.onnx` for the onnx
+    backend; the imx500_udp backend needs no model and no ONNX Runtime)
 
 Common commands inside each build script:
 ```bash

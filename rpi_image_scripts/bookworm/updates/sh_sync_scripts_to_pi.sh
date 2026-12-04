@@ -108,7 +108,7 @@ fi
 log_info "service hashes ok"
 
 log_info "service states"
-run_remote "for s in de_capture de_camera de_tracker de_camera_rpi_cam de_camera_imx_ai de_camera_teststream de_camera_tracker; do printf '%s active=%s enabled=%s\n' \"\$s\" \"\$(systemctl is-active \"\$s\" 2>/dev/null || true)\" \"\$(systemctl is-enabled \"\$s\" 2>/dev/null || true)\"; done"
+run_remote "for s in de_capture de_camera de_tracker de_perceive de_camera_rpi_cam de_camera_imx_ai de_camera_teststream de_camera_tracker de_camera_perceive; do printf '%s active=%s enabled=%s\n' \"\$s\" \"\$(systemctl is-active \"\$s\" 2>/dev/null || true)\" \"\$(systemctl is-enabled \"\$s\" 2>/dev/null || true)\"; done"
 
 log_info "wrapper verification"
 run_remote "cd ~/scripts/wrapper && file camera_manager_wrapper && ./camera_manager_wrapper -v | head -5"

@@ -44,14 +44,23 @@ exit via a `trap`.
 
 ## Camera Pipeline
 
-Default path (CA-0060): `de_capture` owns each physical camera and
-publishes frames on the frame bus (`/tmp/de_capture/<channel>.sock`).
-`de_camera` and `de_tracker` consume channels `stream`/`trk` — no
-v4l2loopback, no rpicam-vid, no ffmpeg. Units `de_capture.service`,
-`de_tracker.service` plus the existing `de_camera.service` run it.
+`de_capture` is the only deployment method (CA-0060, CA-0084): it owns
+each physical camera and publishes frames on the frame bus
+(`/tmp/de_capture/<channel>.sock`). `de_camera`, `de_tracker` and
+`de_perceive` consume channels `stream`/`trk` — no v4l2loopback, no
+rpicam-vid, no ffmpeg in any release camera mode. Units
+`de_capture.service`, `de_camera.service`, `de_tracker.service` and
+`de_perceive.service` run it. The IMX500 AI camera also runs through
+de_capture: the `rpicam_vid` camera backend spawns rpicam-vid inside the
+de_capture worker (CA-0078) and `de_perceive` takes its detections over
+UDP (`imx500_udp` backend). Both are per-device
+`de_capture.config.local` / `de_perceive.config.local` overrides.
 
-Legacy path (kept for `imx_ai`, `teststream`, `legacy:<mode>` override):
-`rpicam-vid` → `ffmpeg` → `v4l2loopback` virtual cameras.
+Direct device input stays a development option: the `legacy:<mode>`
+override, the `camera_manager_wrapper` unit files and the
+`sh_camera_run_*` / `sh_camera_create_named_vc.sh` scripts still run the
+`rpicam-vid` → `ffmpeg` → `v4l2loopback` chain — no release mode starts
+them.
 
 - `sh_camera_run_rpi_camera.sh [postprocess_file]` — **LEGACY** feeder.
   Refuses while `de_capture` is active. Uses `--nopreview` to disable
@@ -112,21 +121,23 @@ And hold the kernel package: `sudo apt-mark hold raspberrypi-kernel`.
 - `de_cam_control.sh {<camera_service>|restart|stop|disable}` — Wrapper
   that dispatches RPI camera actions. Modes:
   `de_camera_rpi_cam.service`, `de_camera_imx_ai.service`,
-  `de_camera_tracker.service`, `de_camera_teststream.service`.
+  `de_camera_tracker.service`, `de_camera_perceive.service`.
 - `enable_and_restart_rpi_cam.sh [service]` — Enables and starts one
-  camera mode. CA-0060: each mode maps to a unit set —
+  camera mode. Every mode maps to a de_capture unit set —
   `de_camera_rpi_cam.service` → `de_capture` + `de_camera` (frame bus);
-  `de_camera_tracker.service` → + `de_tracker`; `de_camera_imx_ai.service`
-  and `de_camera_teststream.service` → legacy `camera_manager_wrapper`
-  units (rpicam-vid needs the IMX500 postprocess arg / the ffmpeg
-  testsrc feed has no de_capture backend). Conflicting units stop first:
+  `de_camera_tracker.service` → + `de_tracker`;
+  `de_camera_perceive.service` and `de_camera_imx_ai.service` → +
+  `de_tracker` + `de_perceive` (imx_ai differs only in config: the
+  rpicam_vid backend in `de_capture.config.local` and `imx500_udp` in
+  `de_perceive.config.local`). Conflicting units stop first:
   the de_capture units always (a running de_capture holds the physical
-  camera); plus the wider `LEGACY_CAM_SERVICES` list for a new-path mode
-  (gimbal, perceive, yolo and senxor need v4l2loopback, which the new
-  path does not load); or only the old `ALL_CAM_SERVICES` list for a
-  `legacy:` mode (the wrapper loads v4l2loopback, so those units keep
-  running, as the old script did). Prefix a mode with `legacy:` to force
-  the old unit.
+  camera); plus the wider `LEGACY_CAM_SERVICES` list for a release mode
+  (teststream, gimbal, yolo and senxor need v4l2loopback, which the new
+  path does not load); or only the `LEGACY_MODE_UNITS` list for a
+  `legacy:` mode (the wrapper loads v4l2loopback, so the other units
+  keep running, as the old script did). Prefix a mode or wrapper unit
+  with `legacy:` to force the old pipeline — the ffmpeg test stream is
+  reachable only as `legacy:de_camera_teststream.service`.
 - `restart_rpi_cam.sh` — Restarts the full unit set of the selected
   camera mode (autostart unchanged). The enabled units select the mode;
   stopped units of the set are started again (e.g. `de_camera.service`
@@ -222,11 +233,13 @@ the way back. Stop rpi5's `de_*` services before powering production on
    changed for the SITL test (config from the backup), then
    `sudo systemctl restart de_mavlink`.
 4. Select the production camera mode:
-   `bash ~/scripts/enable_and_restart_rpi_cam.sh de_camera_imx_ai.service`.
-   The script disables and stops the de_capture units and the other
-   wrapper modes, then enables and starts the imx_ai wrapper —
-   rpicam-vid → ffmpeg → v4l2loopback → de_camera / de_tracker /
-   de_perceive.
+   `bash ~/scripts/enable_and_restart_rpi_cam.sh
+   legacy:de_camera_imx_ai.service` (the `legacy:` prefix forces the
+   wrapper unit — CA-0084 maps the plain imx_ai mode to the de_capture
+   unit set). The script disables and stops the de_capture units and
+   the other wrapper modes, then enables and starts the imx_ai
+   wrapper — rpicam-vid → ffmpeg → v4l2loopback → de_camera /
+   de_tracker / de_perceive.
 5. Optional exact-parity cleanup: remove the test-only install
    `~/drone_engage/de_capture`, `.versions/de_capture.version` and the
    `de_capture.service` / `de_tracker.service` unit files (if installed
