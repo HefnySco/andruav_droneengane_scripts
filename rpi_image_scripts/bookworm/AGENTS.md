@@ -174,6 +174,78 @@ And hold the kernel package: `sudo apt-mark hold raspberrypi-kernel`.
   `de_plugin_mavlink_configurator` to read/write de_mavlink FCB
   connection and MAVLink ID settings.
 
+## Production Restore — droneengage.local de_capture Test (CA-0075)
+
+droneengage.local production runs the legacy `de_camera_imx_ai.service`
+pipeline. The CA-0075 hardware proof deploys release binaries of
+`de_capture`, `de_camera` and `de_tracker` with the packaged framebus
+configs, then selects `de_camera_tracker.service` mode — the test
+temporarily replaces production binaries and configs. This section is
+the way back. Stop rpi5's `de_*` services before powering production on
+(identity clone), and run only inside a human-approved window.
+
+### Before the test — record production state
+
+- Versions: `bash ~/scripts/updates/sh_list_versions.sh` and
+  `cat ~/drone_engage/.versions/*.version`.
+- Enabled camera mode: `systemctl is-enabled de_camera_imx_ai.service
+  de_camera_rpi_cam.service de_camera_tracker.service
+  de_camera_teststream.service` (production:
+  `de_camera_imx_ai.service` enabled, the rest disabled).
+- Module dirs the test replaces — binaries AND configs:
+  `cp -a ~/drone_engage/de_camera ~/drone_engage/de_camera.prod_backup`
+  and the same for `de_tracking`. The dir backup is needed because the
+  test puts the packaged framebus configs in place —
+  `sh_deploy_modules.sh` restores the configs it saved at deploy time,
+  so a re-deploy alone does not bring the production set back.
+- JSON set: `bash ~/scripts/updates/sh_backup_configurations.sh`
+  (keeps the 3 most recent under `~/drone_engage_config_backups/`).
+  This also saves `de_mavlink.config.module.json` — the test points
+  `fcb_connection_uri` at the desktop SITL.
+
+### Restore
+
+1. Stop every camera unit, autostart unchanged:
+   `bash ~/scripts/stop_rpi_cam_only.sh`.
+2. Put the production dirs back:
+   `rm -rf ~/drone_engage/de_camera ~/drone_engage/de_tracking`,
+   `mv ~/drone_engage/de_camera.prod_backup ~/drone_engage/de_camera`,
+   `mv ~/drone_engage/de_tracking.prod_backup ~/drone_engage/de_tracking`,
+   then write the recorded versions back into
+   `~/drone_engage/.versions/de_camera.version` and
+   `de_tracking.version`.
+   No dir backup → `bash ~/scripts/updates/sh_deploy_modules.sh
+   <prev_version> de_camera` (and `de_tracking`), then copy the
+   production `*.config.module.json` and `*.local` files back over the
+   packaged ones from `~/drone_engage_config_backups/<timestamp>/`.
+3. Restore de_mavlink's production `fcb_connection_uri` if it was
+   changed for the SITL test (config from the backup), then
+   `sudo systemctl restart de_mavlink`.
+4. Select the production camera mode:
+   `bash ~/scripts/enable_and_restart_rpi_cam.sh de_camera_imx_ai.service`.
+   The script disables and stops the de_capture units and the other
+   wrapper modes, then enables and starts the imx_ai wrapper —
+   rpicam-vid → ffmpeg → v4l2loopback → de_camera / de_tracker /
+   de_perceive.
+5. Optional exact-parity cleanup: remove the test-only install
+   `~/drone_engage/de_capture`, `.versions/de_capture.version` and the
+   `de_capture.service` / `de_tracker.service` unit files (if installed
+   for the test), then `sudo systemctl daemon-reload`. Leaving them
+   installed-but-disabled is safe — the next release image ships them.
+
+### Verify the restore
+
+- `systemctl is-active de_camera_imx_ai.service` → active;
+  `is-enabled` → enabled. `de_capture.service`, `de_camera.service` and
+  `de_tracker.service` → inactive and disabled (the wrapper spawns
+  de_camera / de_tracker itself).
+- `pgrep -af 'rpicam-vid|ffmpeg|camera_manager_wrapper'` shows the
+  legacy pipeline; `lsmod | grep v4l2loopback` is loaded again.
+- `bash ~/scripts/updates/sh_list_versions.sh` matches the recorded
+  production versions.
+- WebClient shows the production video; IMX500 obs messages flow on the
+  bus; mode/arm commands reach the real FCB again.
+
 ## Simulators
 
 - `sh_start_simulators.sh` — Starts SITL simulator instances.
