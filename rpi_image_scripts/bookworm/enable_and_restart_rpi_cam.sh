@@ -34,7 +34,10 @@
 # carry a full pipeline (LEGACY_MODE_UNITS), as the old script did, so
 # gimbal, yolo and senxor units keep running (the legacy path loads
 # v4l2loopback for them). A release mode also stops those units, because
-# de_capture loads no v4l2loopback and they cannot run without it.
+# de_capture loads no v4l2loopback and they cannot run without it. A
+# release mode then removes a leftover v4l2loopback module when nothing
+# holds its /dev/video nodes (CA-0110) - the removal failure message and
+# the holding processes are logged when it cannot go.
 #
 # Note: when a wrapper unit starts or stops, camera_manager_wrapper runs
 # sh_kill_all_camera_apps.sh, which kills every process whose cmdline
@@ -169,6 +172,22 @@ for i in 1 2 3 4 5 6 7 8 9 10; do
     [ "$STILL_UP" = false ] && break
     sleep 2
 done
+
+# CA-0110: a release mode needs no v4l2loopback - a legacy mode may have
+# left the module loaded. Remove it now that the legacy units are down;
+# when removal fails, log exactly why and which processes hold the nodes.
+if [ "$USES_CAPTURE" = true ] && lsmod | grep -q "^v4l2loopback"; then
+    echo -e "${BLUE}Removing v4l2loopback left over by the legacy path...${NC}"
+    RMMOD_OUT=$(sudo modprobe -r v4l2loopback 2>&1)
+    if [ $? -eq 0 ]; then
+        echo -e "${GREEN}v4l2loopback removed.${NC}"
+    else
+        echo -e "${YELLOW}v4l2loopback stays loaded: ${RMMOD_OUT}${NC}"
+        if command -v fuser >/dev/null 2>&1; then
+            sudo fuser -v /dev/video* 2>&1 | sed 's/^/    /'
+        fi
+    fi
+fi
 
 # Enable and start the requested unit set, in order (de_capture first so the
 # frame-bus sockets are up before the modules connect).
