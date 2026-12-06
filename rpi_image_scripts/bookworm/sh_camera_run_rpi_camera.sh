@@ -10,6 +10,11 @@
 #   the configured prefix (default: "DE-RPI"). Optionally attaches an
 #   rpicam post-processing pipeline JSON (e.g., imx500 model postprocess file).
 #
+#   LEGACY PATH (CA-0060): the default camera path is de_capture + the
+#   frame bus - no rpicam-vid, no ffmpeg, no v4l2loopback. This script is
+#   kept for debug and fallback and refuses to run while de_capture is
+#   active, so it can never grab a camera that de_capture holds.
+#
 # Arguments:
 #   postprocess_file_path (optional)
 #       Path to a post-processing JSON file consumed by rpicam-vid via
@@ -87,6 +92,15 @@ if [ "$#" -gt 1 ]; then
     exit 1
 fi
 
+
+# de_capture (CA-0060) owns the Raspberry Pi cameras on the default path.
+# This legacy script opens the physical camera directly - refuse while
+# de_capture or one of its workers is running.
+if pgrep -x de_capture >/dev/null 2>&1; then
+    echo -e "${RED}de_capture owns the Raspberry Pi cameras - this legacy script must not open them.${NC}"
+    echo -e "${YELLOW}Stop de_capture (stop_rpi_cam.sh) first, or read the frames through the frame bus.${NC}"
+    exit 1
+fi
 
 # Check for RPI camera availability using libcamera-hello
 echo -e "${YELLOW}Checking for Raspberry Pi camera...${NC}"

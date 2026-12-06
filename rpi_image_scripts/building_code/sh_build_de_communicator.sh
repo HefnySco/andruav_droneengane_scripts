@@ -44,6 +44,7 @@ echo -e "\n${BLUE}${BOLD}2. Cleaning previous build artifacts...${NC}"
 rm -rf ./logs
 rm -rf ./build
 rm -rf "$DEPLOYMENT_TARGET_DIR"
+rm -f "$PROJECT_ROOT_DIR"/bin/*_sim
 
 # --- CMake Build ---
 echo -e "\n${BLUE}${BOLD}3. Starting clean CMake build...${NC}"

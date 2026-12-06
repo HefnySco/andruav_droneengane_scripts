@@ -1,0 +1,25 @@
+[Unit]
+Description=Drone Engage Perceive - AI detection/tracking on the de_capture frame bus Ver 1.0
+After=network.target multi-user.target de_capture.service de_communicator.service
+Documentation=https://droneengage.com
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=/home/pi/drone_engage/de_perceive
+ExecStart=/home/pi/drone_engage/de_perceive/de_perceive -c /home/pi/drone_engage/de_perceive/de_perceive.config.module.json
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=10
+
+# No PrivateTmp here: de_perceive reads a de_capture channel socket under
+# /tmp/de_capture and talks to de_comm over the unix-socket module bus
+# dir (/run/de_comm, /tmp/de_comm fallback) - both must stay visible.
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=de_perceive
+
+[Install]
+WantedBy=multi-user.target

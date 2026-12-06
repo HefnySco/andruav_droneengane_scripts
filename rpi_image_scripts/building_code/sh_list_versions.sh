@@ -20,6 +20,20 @@ echo "------------------------"
 echo ""
 
 
+# --- Display version for de_capture ---
+echo "✅ de_capture Version:"
+echo "-------------------------"
+/home/pi/drone_engage_binary/de_capture/de_capture -v
+echo ""
+
+
+# --- Display version for de_perceive ---
+echo "✅ de_perceive Version:"
+echo "-------------------------"
+/home/pi/drone_engage_binary/de_perceive/de_perceive -v
+echo ""
+
+
 # --- Display version for de_sdr ---
 echo "✅ de_sdr Version:"
 echo "------------------"

@@ -8,6 +8,9 @@
 #   Generates an FFmpeg test pattern (testsrc2, 640x480 @ 120fps) and forwards
 #   it as raw video to the v4l2loopback virtual camera labeled "test_stream".
 #
+#   LEGACY PATH (CA-0060): feeds a virtual camera, never a physical one -
+#   kept for debug and the legacy camera_manager_wrapper modes.
+#
 # Arguments:
 #   None.
 #
@@ -75,7 +78,7 @@ VIDEO_HEIGHT="${DE_VIDEO_HEIGHT:-480}"
 VIDEO_FRAMERATE="${DE_VIDEO_FRAMERATE:-120}"
 
 FFMPEG_COMMAND="ffmpeg -hide_banner -loglevel ${FFMPEG_LOGLEVEL} \
-  -f lavfi -i testsrc2=size=${VIDEO_WIDTH}x${VIDEO_HEIGHT}:rate=${VIDEO_FRAMERATE} \
+  -re -f lavfi -i testsrc2=size=${VIDEO_WIDTH}x${VIDEO_HEIGHT}:rate=${VIDEO_FRAMERATE} \
   -pix_fmt yuyv422 -c:v rawvideo -f v4l2 \"${TARGET_DEVICE}\""
 
 RESTART_DELAY="${DE_TEST_STREAM_RESTART_DELAY:-0.25}"

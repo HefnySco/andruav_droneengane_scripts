@@ -44,20 +44,50 @@ exit via a `trap`.
 
 ## Camera Pipeline
 
-- `sh_camera_run_rpi_camera.sh [postprocess_file]` — Streams from RPi
-  camera via `rpicam-vid` → `ffmpeg` → v4l2loopback virtual camera
-  (`DE-RPI`). Uses `--nopreview` to disable on-screen display and save
-  GPU/CPU resources on headless operation. Optionally attaches a
-  post-processing JSON (e.g., IMX500 MobileNet SSD).
-- `sh_camera_create_named_vc.sh` — Loads `v4l2loopback` with 8 named
-  virtual cameras (DE-CAM1, DE-CAM2, DE-TRK, DE-RPI, DE-THERMAL, DE-AI,
-  DE-GIMBAL, test_stream).
-- `sh_kill_all_camera_apps.sh` — Kills rpicam-vid, de_tracker,
-  de_ai_tracker, de_camera, de_yolo_generic processes.
-- `sh_camera_run_gimbal_camera.sh` — Gimbal RTSP → ffmpeg → v4l2loopback.
-- `sh_camera_run_test_stream.sh` — ffmpeg `testsrc2` pattern →
+`de_capture` is the only deployment method (CA-0060, CA-0084): it owns
+each physical camera and publishes frames on the frame bus
+(`/tmp/de_capture/<channel>.sock`). `de_camera`, `de_tracker` and
+`de_perceive` consume channels `stream`/`trk` — no v4l2loopback, no
+rpicam-vid, no ffmpeg in any release camera mode. Units
+`de_capture.service`, `de_camera.service`, `de_tracker.service` and
+`de_perceive.service` run it. The IMX500 AI camera also runs through
+de_capture: the `rpicam_vid` camera backend spawns rpicam-vid inside the
+de_capture worker (CA-0078) and `de_perceive` takes its detections over
+UDP (`imx500_udp` backend). Both are per-device
+`de_capture.config.local` / `de_perceive.config.local` overrides.
+
+Fresh-image route note (CA-0076, fixed by CA-0109): a channel with no
+configured `camera` auto-routes to the single detected camera at
+startup, so a clean single-camera install (UVC or CSI) shows video with
+no manual route and the decision re-derives on every boot. With 0 or 2+
+cameras the unrouted channels still refuse consumers with
+kResultNoRoute (-1) until a control-plane route binds them: capability
+invoke `capture.route {"ch":"stream","cam":"<key>"}` or an explicit
+`camera` key in `de_capture.config.local`. Runtime routes do not
+survive a reboot — a config route does. Once `stream` is routed, a
+video session open makes de_camera announce the served cam_id and the
+`follow_stream` `trk` channel routes itself for de_tracker.
+
+Direct device input stays a development option: the `legacy:<mode>`
+override, the `camera_manager_wrapper` unit files and the
+`sh_camera_run_*` / `sh_camera_create_named_vc.sh` scripts still run the
+`rpicam-vid` → `ffmpeg` → `v4l2loopback` chain — no release mode starts
+them.
+
+- `sh_camera_run_rpi_camera.sh [postprocess_file]` — **LEGACY** feeder.
+  Refuses while `de_capture` is active. Uses `--nopreview` to disable
+  on-screen display and save GPU/CPU resources on headless operation.
+  Optionally attaches a post-processing JSON (e.g., IMX500 MobileNet SSD).
+- `sh_camera_create_named_vc.sh` — **LEGACY**. Loads `v4l2loopback` with
+  8 named virtual cameras (DE-CAM1, DE-CAM2, DE-TRK, DE-RPI, DE-THERMAL,
+  DE-AI, DE-GIMBAL, test_stream).
+- `sh_kill_all_camera_apps.sh` — Kills rpicam-vid, de_capture, de_tracker,
+  de_ai_tracker, de_camera, framebus_to_v4l2, de_yolo_generic processes.
+- `sh_camera_run_gimbal_camera.sh` — **LEGACY** Gimbal RTSP → ffmpeg →
+  v4l2loopback.
+- `sh_camera_run_test_stream.sh` — **LEGACY** ffmpeg `testsrc2` pattern →
   v4l2loopback virtual camera `test_stream` (synthetic test feed).
-- `sh_camera_senxor_thermal_run_on_vc.sh` — Thermal sensor pipeline.
+- `sh_camera_senxor_thermal_run_on_vc.sh` — **LEGACY** thermal pipeline.
 
 ### Kernel Note (IMX500)
 
@@ -101,16 +131,31 @@ And hold the kernel package: `sudo apt-mark hold raspberrypi-kernel`.
 ### RPI Camera (`de_camera_*`)
 
 - `de_cam_control.sh {<camera_service>|restart|stop|disable}` — Wrapper
-  that dispatches RPI camera actions. Enabling a mode stops and disables
-  any other camera mode first (only one can run at a time). Modes:
+  that dispatches RPI camera actions. Modes:
   `de_camera_rpi_cam.service`, `de_camera_imx_ai.service`,
-  `de_camera_tracker.service`, `de_camera_teststream.service`
-  (`camera_manager_wrapper -s` — runs only the `test_stream` ffmpeg feed
-  and `de_camera` with `de_camera.config.module.teststream.json`).
+  `de_camera_tracker.service`, `de_camera_perceive.service`.
 - `enable_and_restart_rpi_cam.sh [service]` — Enables and starts one
-  camera mode, disabling conflicting modes first.
-- `restart_rpi_cam.sh` — Restarts the currently active camera mode
-  (autostart unchanged).
+  camera mode. Every mode maps to a de_capture unit set —
+  `de_camera_rpi_cam.service` → `de_capture` + `de_camera` (frame bus);
+  `de_camera_tracker.service` → + `de_tracker`;
+  `de_camera_perceive.service` and `de_camera_imx_ai.service` → +
+  `de_tracker` + `de_perceive` (imx_ai differs only in config: the
+  rpicam_vid backend in `de_capture.config.local` and `imx500_udp` in
+  `de_perceive.config.local`). Conflicting units stop first:
+  the de_capture units always (a running de_capture holds the physical
+  camera); plus the wider `LEGACY_CAM_SERVICES` list for a release mode
+  (teststream, gimbal, yolo and senxor need v4l2loopback, which the new
+  path does not load); or only the `LEGACY_MODE_UNITS` list for a
+  `legacy:` mode (the wrapper loads v4l2loopback, so the other units
+  keep running, as the old script did). Prefix a mode or wrapper unit
+  with `legacy:` to force the old pipeline — the ffmpeg test stream is
+  reachable only as `legacy:de_camera_teststream.service`.
+- `restart_rpi_cam.sh` — Restarts the full unit set of the selected
+  camera mode (autostart unchanged). The enabled units select the mode;
+  stopped units of the set are started again (e.g. `de_camera.service`
+  after `stop_droneengage_services.sh`). Units restart in start order,
+  `de_capture` first. When nothing is enabled, running units select the
+  mode. `de_capture` is never left active while `de_camera` is inactive.
 - `stop_rpi_cam_only.sh` — Stops all camera modes (autostart unchanged,
   resume on reboot).
 - `stop_rpi_cam.sh` — Stops and disables all camera modes.
@@ -151,6 +196,80 @@ And hold the kernel package: `sudo apt-mark hold raspberrypi-kernel`.
 - `de_mavlink_config_helper.py` — Python helper used by the Cockpit
   `de_plugin_mavlink_configurator` to read/write de_mavlink FCB
   connection and MAVLink ID settings.
+
+## Production Restore — droneengage.local de_capture Test (CA-0075)
+
+droneengage.local production runs the legacy `de_camera_imx_ai.service`
+pipeline. The CA-0075 hardware proof deploys release binaries of
+`de_capture`, `de_camera` and `de_tracker` with the packaged framebus
+configs, then selects `de_camera_tracker.service` mode — the test
+temporarily replaces production binaries and configs. This section is
+the way back. Stop rpi5's `de_*` services before powering production on
+(identity clone), and run only inside a human-approved window.
+
+### Before the test — record production state
+
+- Versions: `bash ~/scripts/updates/sh_list_versions.sh` and
+  `cat ~/drone_engage/.versions/*.version`.
+- Enabled camera mode: `systemctl is-enabled de_camera_imx_ai.service
+  de_camera_rpi_cam.service de_camera_tracker.service
+  de_camera_teststream.service` (production:
+  `de_camera_imx_ai.service` enabled, the rest disabled).
+- Module dirs the test replaces — binaries AND configs:
+  `cp -a ~/drone_engage/de_camera ~/drone_engage/de_camera.prod_backup`
+  and the same for `de_tracking`. The dir backup is needed because the
+  test puts the packaged framebus configs in place —
+  `sh_deploy_modules.sh` restores the configs it saved at deploy time,
+  so a re-deploy alone does not bring the production set back.
+- JSON set: `bash ~/scripts/updates/sh_backup_configurations.sh`
+  (keeps the 3 most recent under `~/drone_engage_config_backups/`).
+  This also saves `de_mavlink.config.module.json` — the test points
+  `fcb_connection_uri` at the desktop SITL.
+
+### Restore
+
+1. Stop every camera unit, autostart unchanged:
+   `bash ~/scripts/stop_rpi_cam_only.sh`.
+2. Put the production dirs back:
+   `rm -rf ~/drone_engage/de_camera ~/drone_engage/de_tracking`,
+   `mv ~/drone_engage/de_camera.prod_backup ~/drone_engage/de_camera`,
+   `mv ~/drone_engage/de_tracking.prod_backup ~/drone_engage/de_tracking`,
+   then write the recorded versions back into
+   `~/drone_engage/.versions/de_camera.version` and
+   `de_tracking.version`.
+   No dir backup → `bash ~/scripts/updates/sh_deploy_modules.sh
+   <prev_version> de_camera` (and `de_tracking`), then copy the
+   production `*.config.module.json` and `*.local` files back over the
+   packaged ones from `~/drone_engage_config_backups/<timestamp>/`.
+3. Restore de_mavlink's production `fcb_connection_uri` if it was
+   changed for the SITL test (config from the backup), then
+   `sudo systemctl restart de_mavlink`.
+4. Select the production camera mode:
+   `bash ~/scripts/enable_and_restart_rpi_cam.sh
+   legacy:de_camera_imx_ai.service` (the `legacy:` prefix forces the
+   wrapper unit — CA-0084 maps the plain imx_ai mode to the de_capture
+   unit set). The script disables and stops the de_capture units and
+   the other wrapper modes, then enables and starts the imx_ai
+   wrapper — rpicam-vid → ffmpeg → v4l2loopback → de_camera /
+   de_tracker / de_perceive.
+5. Optional exact-parity cleanup: remove the test-only install
+   `~/drone_engage/de_capture`, `.versions/de_capture.version` and the
+   `de_capture.service` / `de_tracker.service` unit files (if installed
+   for the test), then `sudo systemctl daemon-reload`. Leaving them
+   installed-but-disabled is safe — the next release image ships them.
+
+### Verify the restore
+
+- `systemctl is-active de_camera_imx_ai.service` → active;
+  `is-enabled` → enabled. `de_capture.service`, `de_camera.service` and
+  `de_tracker.service` → inactive and disabled (the wrapper spawns
+  de_camera / de_tracker itself).
+- `pgrep -af 'rpicam-vid|ffmpeg|camera_manager_wrapper'` shows the
+  legacy pipeline; `lsmod | grep v4l2loopback` is loaded again.
+- `bash ~/scripts/updates/sh_list_versions.sh` matches the recorded
+  production versions.
+- WebClient shows the production video; IMX500 obs messages flow on the
+  bus; mode/arm commands reach the real FCB again.
 
 ## Simulators
 

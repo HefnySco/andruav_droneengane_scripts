@@ -16,8 +16,8 @@ NC='\033[0m'        # No Color (reset formatting)
 
 # 2. Configuration Variables (Edit these paths)
 # Use full paths for safety and clarity
-PROJECT_ROOT_DIR="$HOME/de_code/droneengage_sdr"
-DEPLOYMENT_TARGET_DIR="$HOME/drone_engage_binary/de_sdr"
+PROJECT_ROOT_DIR="$HOME/building_code/de_code/droneengage_sdr"
+DEPLOYMENT_TARGET_DIR="$HOME/building_code/drone_engage_binary/de_sdr"
 BUILD_BRANCH="master"
 
 # 3. Safety and Error Handling
@@ -35,8 +35,9 @@ pushd "$PROJECT_ROOT_DIR"
 echo -e "\n${BLUE}${BOLD}1. Fetching latest code...${NC}"
 git checkout "$BUILD_BRANCH"
 # Using a clean fetch/reset to match the remote state exactly.
-git fetch upstream "$BUILD_BRANCH"
-git reset --hard upstream/"$BUILD_BRANCH"
+git fetch origin_local "$BUILD_BRANCH"
+git reset --hard origin_local/"$BUILD_BRANCH"
+git -c protocol.file.allow=always submodule update --init --recursive
 
 # --- Cleanup ---
 echo -e "\n${BLUE}${BOLD}2. Cleaning previous build artifacts...${NC}"
@@ -44,6 +45,7 @@ echo -e "\n${BLUE}${BOLD}2. Cleaning previous build artifacts...${NC}"
 rm -rf ./logs
 rm -rf ./build
 rm -rf "$DEPLOYMENT_TARGET_DIR"
+rm -f "$PROJECT_ROOT_DIR"/bin/*_sim
 
 # --- CMake Build ---
 echo -e "\n${BLUE}${BOLD}3. Starting clean CMake build...${NC}"

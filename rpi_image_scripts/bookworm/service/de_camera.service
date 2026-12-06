@@ -9,7 +9,8 @@ Type=simple
 WorkingDirectory=/home/pi/drone_engage/de_camera
 ExecStart=/home/pi/drone_engage/de_camera/de_camera -c /home/pi/drone_engage/de_camera/de_camera.config.module.json
 Restart=on-failure
-RestartSec=5s # Wait 5 seconds before attempting a restart
+# Wait 5 seconds before attempting a restart
+RestartSec=5s
 
 StandardOutput=journal
 StandardError=journal

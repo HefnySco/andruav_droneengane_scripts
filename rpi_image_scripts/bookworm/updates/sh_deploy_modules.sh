@@ -29,9 +29,11 @@ declare -A DEPLOY_DIR=(
   [de_sdr]="de_sdr"
   [de_tracking]="de_tracking"
   [de_camera]="de_camera"
+  [de_capture]="de_capture"
+  [de_perceive]="de_perceive"
 )
 
-ALL_MODULES=(de_comm de_mavlink de_rpi_gpio de_sdr de_tracking de_camera)
+ALL_MODULES=(de_comm de_mavlink de_rpi_gpio de_sdr de_tracking de_camera de_capture de_perceive)
 
 if [[ "$TARGET" == "all" ]]; then
   MODULES="${ALL_MODULES[*]}"
@@ -87,9 +89,9 @@ for mod in $MODULES; do
   # 3. Ensure deploy dir exists
   mkdir -p "$BASE/$deploy_dir"
 
-  # 4. Save production configs (.local and .config.module.json and root.crt)
+  # 4. Save production configs (.local and .config.module*json and root.crt)
   CONF_BK=$(mktemp -d)
-  for cf in "$BASE/$deploy_dir"/*.local "$BASE/$deploy_dir"/*.config.module.json "$BASE/$deploy_dir"/root.crt "$BASE/$deploy_dir"/template.json; do
+  for cf in "$BASE/$deploy_dir"/*.local "$BASE/$deploy_dir"/*.config.module*json "$BASE/$deploy_dir"/root.crt "$BASE/$deploy_dir"/template.json; do
     [[ -f "$cf" ]] && cp "$cf" "$CONF_BK/" 2>/dev/null
   done
 

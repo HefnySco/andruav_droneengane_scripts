@@ -8,8 +8,8 @@
 set -euo pipefail
 
 # --- Configuration ---
-SRC_ROOT="/home/pi/drone_engage_binary"
-OUT_DIR="/home/pi/drone_engage_output/releases/"
+SRC_ROOT="${DE_RELEASE_SRC_ROOT:-/home/pi/drone_engage_binary}"
+OUT_DIR="${DE_RELEASE_OUT_DIR:-/home/pi/drone_engage_output/releases/}"
 
 # --- Argument Handling and Usage ---
 
@@ -101,6 +101,42 @@ if [[ ${#MODULE_LIST[@]} -eq 0 ]]; then
     echo "No modules found in $SRC_ROOT to package."
     exit 1
 fi
+
+# --- SIM SEPARATION GATE ---
+# Scans every staged file of every module before the first tar call, so a
+# refusal leaves no tarball and no _LATEST file for any module. There is
+# no option to skip this gate.
+#   rule 1: a file named *_sim or *_sim.* refuses the run
+#   rule 2: every file that starts with the ELF magic goes to
+#           check_no_sim.sh; exit 1 or 2 refuses the run
+CHECK_NO_SIM="${DE_CHECK_NO_SIM:-$HOME/de_code/droneengage_common/tools/check_no_sim.sh}"
+if [[ ! -f "$CHECK_NO_SIM" ]]; then
+    echo "Error: sim gate tool not found: $CHECK_NO_SIM" >&2
+    echo "Set DE_CHECK_NO_SIM to a check_no_sim.sh path." >&2
+    exit 1
+fi
+
+echo "Sim gate: scanning staged files with $CHECK_NO_SIM"
+for module in "${MODULE_LIST[@]}"; do
+    module_path="$SRC_ROOT/$module"
+    while IFS= read -r -d '' staged_file; do
+        file_name="$(basename "$staged_file")"
+        if [[ "$file_name" == *_sim || "$file_name" == *_sim.* ]]; then
+            echo "SIM GATE REFUSED: $module: file name $file_name" >&2
+            exit 1
+        fi
+        # head -c 4 catches every ELF, including .so names such as
+        # de_ai_tracker.so and de_sdr.so.
+        if [[ "$(head -c 4 "$staged_file")" == $'\x7fELF' ]]; then
+            if ! bash "$CHECK_NO_SIM" "$staged_file"; then
+                echo "SIM GATE REFUSED: $module: $staged_file" >&2
+                exit 1
+            fi
+        fi
+    done < <(find "$module_path" -type f -print0)
+done
+echo "Sim gate: clean."
+echo
 
 # --- PACKAGE MODULES ---
 for module in "${MODULE_LIST[@]}"; do
