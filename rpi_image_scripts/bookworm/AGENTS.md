@@ -56,16 +56,17 @@ de_capture worker (CA-0078) and `de_perceive` takes its detections over
 UDP (`imx500_udp` backend). Both are per-device
 `de_capture.config.local` / `de_perceive.config.local` overrides.
 
-Fresh-image route note (CA-0076): the packaged
-`de_capture.config.module.json` routes only `ir` (`camera: video0`) and
-leaves `stream` and `land` unrouted — channel consumers are refused with
-kResultNoRoute (-1), so a clean install shows no video until a
-control-plane route binds the channel: capability invoke
-`capture.route {"ch":"stream","cam":"video0"}` (non-intermodule, so the
-fixed channel accepts it). Routes are runtime-only — a reboot clears
-them. Once `stream` is routed, a video session open makes de_camera
-announce the served cam_id and the `follow_stream` `trk` channel routes
-itself for de_tracker.
+Fresh-image route note (CA-0076, fixed by CA-0109): a channel with no
+configured `camera` auto-routes to the single detected camera at
+startup, so a clean single-camera install (UVC or CSI) shows video with
+no manual route and the decision re-derives on every boot. With 0 or 2+
+cameras the unrouted channels still refuse consumers with
+kResultNoRoute (-1) until a control-plane route binds them: capability
+invoke `capture.route {"ch":"stream","cam":"<key>"}` or an explicit
+`camera` key in `de_capture.config.local`. Runtime routes do not
+survive a reboot — a config route does. Once `stream` is routed, a
+video session open makes de_camera announce the served cam_id and the
+`follow_stream` `trk` channel routes itself for de_tracker.
 
 Direct device input stays a development option: the `legacy:<mode>`
 override, the `camera_manager_wrapper` unit files and the
