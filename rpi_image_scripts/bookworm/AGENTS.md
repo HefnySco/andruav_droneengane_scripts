@@ -212,6 +212,35 @@ And hold the kernel package: `sudo apt-mark hold raspberrypi-kernel`.
   `de_plugin_mavlink_configurator` to read/write de_mavlink FCB
   connection and MAVLink ID settings.
 
+### Cameras Page Helper (`de_cameras.py`)
+
+Python helper the Cockpit `de_plugin_cameras` page calls through
+`cockpit.spawn` with superuser. Python 3 standard library only.
+
+- `de_cameras.py get` — Prints one JSON object: `cameras` (live from
+  `<socket_dir>/state.json`, else the `camera.camera_list` block),
+  `channels` (name, route, policy, consumers), `modules` (unit name,
+  installed = unit file exists, enabled, active, channel, route) and
+  `legacy_active` (true when a `LEGACY_CAM_SERVICES` unit is active).
+- `de_cameras.py apply '<json>' [--dry-run]` — Saves page edits:
+  `{"channels": {"<ch>": "<camera>|\"\"|follow_stream"}, "modules":
+  {"<name>": true|false}}` (the get array forms are accepted too).
+  Compares with the current state, writes
+  `de_capture.config.cameras.json` (temp + rename, keeps one `.bak`)
+  with an explicit route for every channel — no reliance on the
+  single-camera auto-route. `de_capture` restarts only when a route
+  changed; only units that changed get `enable --now` /
+  `disable --now`. While a legacy unit is active, apply refuses and
+  changes nothing. `--dry-run` prints the planned write, restarts and
+  unit changes and does nothing.
+- Module → channel map: `de_camera` → `stream`, `de_tracker` → `trk`
+  (a `follow_stream` policy shows as `same-as-video`), `de_precland` →
+  `land`, `de_ir_camera` → `ir`, `de_perceive` → its configured
+  `frame_bus_channel` (default `trk`).
+- `de_capture.config.module.json` is never written — routes persist in
+  the overlay file only. Camera keys and names are lowercased on the
+  way in; a camera name resolves to its key.
+
 ## Production Restore — droneengage.local de_capture Test (CA-0075)
 
 droneengage.local production runs the legacy `de_camera_imx_ai.service`
