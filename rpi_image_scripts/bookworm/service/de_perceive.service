@@ -1,6 +1,10 @@
 [Unit]
 Description=Drone Engage Perceive - AI detection/tracking on the de_capture frame bus Ver 1.0
+# CA-0112: start only after de_capture reports READY; stop/restart with
+# it; fail if it is not running.
 After=network.target multi-user.target de_capture.service de_communicator.service
+Requires=de_capture.service
+PartOf=de_capture.service
 Documentation=https://droneengage.com
 StartLimitIntervalSec=60
 StartLimitBurst=5

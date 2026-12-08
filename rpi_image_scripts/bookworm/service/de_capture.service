@@ -6,7 +6,14 @@ StartLimitIntervalSec=60
 StartLimitBurst=5
 
 [Service]
-Type=simple
+# Type=notify: de_capture sends READY=1 only after every configured
+# channel socket listens under socket_dir (CA-0112). The consumer units
+# (de_camera, de_tracker, de_perceive) order After= on this unit, so
+# they never connect before the frame bus exists. Requires a binary
+# built with libsystemd (the build enables sd_notify when
+# libsystemd-dev is present); a no-libsystemd binary never sends READY
+# and this unit times out - rebuild with libsystemd-dev.
+Type=notify
 WorkingDirectory=/home/pi/drone_engage/de_capture
 ExecStart=/home/pi/drone_engage/de_capture/de_capture -c /home/pi/drone_engage/de_capture/de_capture.config.module.json
 Restart=on-failure

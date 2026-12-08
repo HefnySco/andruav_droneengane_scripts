@@ -1,6 +1,14 @@
 [Unit]
 Description=Drone Engage Object Tracker Ver 1.0
-After=network.target multi-user.target de_capture.service
+# CA-0112: start only after de_capture reports READY; stop/restart with
+# it; fail if it is not running. de_perceive is optional: when it runs
+# in the same transaction the tracker orders after it (it reads
+# de_perceive observations), but Wants= keeps the tracker startable on
+# its own when de_perceive is absent or fails.
+After=network.target multi-user.target de_capture.service de_perceive.service
+Requires=de_capture.service
+Wants=de_perceive.service
+PartOf=de_capture.service
 Documentation=https://droneengage.com
 StartLimitIntervalSec=60
 StartLimitBurst=5

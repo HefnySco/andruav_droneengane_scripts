@@ -68,6 +68,21 @@ survive a reboot — a config route does. Once `stream` is routed, a
 video session open makes de_camera announce the served cam_id and the
 `follow_stream` `trk` channel routes itself for de_tracker.
 
+Systemd start sequence (CA-0112): `de_capture.service` is
+`Type=notify` — the manager sends `READY=1` only after every configured
+channel socket listens under `socket_dir`, so the consumers can never
+start before the frame bus exists. `de_camera.service`,
+`de_tracker.service` and `de_perceive.service` each carry
+`After=` + `Requires=` + `PartOf=de_capture.service`: they start after
+de_capture, they fail without it, and a stop or restart of
+`de_capture.service` stops/restarts them too. `de_tracker.service`
+additionally orders `After=de_perceive.service` with `Wants=` (not
+`Requires=`): the tracker reads de_perceive observations when perceive
+runs, but still starts on its own when perceive is absent or fails.
+`de_capture` needs a binary built with libsystemd — the build links
+sd_notify only when `libsystemd-dev` is present, and a no-libsystemd
+binary never sends READY so the notify unit would time out.
+
 Direct device input stays a development option: the `legacy:<mode>`
 override, the `camera_manager_wrapper` unit files and the
 `sh_camera_run_*` / `sh_camera_create_named_vc.sh` scripts still run the
