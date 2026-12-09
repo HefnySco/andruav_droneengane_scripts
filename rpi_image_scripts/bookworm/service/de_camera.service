@@ -1,10 +1,11 @@
 [Unit]
 Description=Drone Engage Camera withOUT RPI-Camera Ver 2.0
 # CA-0112: start only after de_capture reports READY (its channel
-# sockets listen); stop/restart with it; fail if it is not running.
+# sockets listen). CA-0125: Wants= pulls de_capture in, but does not
+# stop this unit when de_capture restarts. de_camera reconnects to the
+# frame bus in-process, so its WebRTC peer survives.
 After=network.target multi-user.target de_capture.service
-Requires=de_capture.service
-PartOf=de_capture.service
+Wants=de_capture.service
 Documentation=https://droneengage.com
 
 

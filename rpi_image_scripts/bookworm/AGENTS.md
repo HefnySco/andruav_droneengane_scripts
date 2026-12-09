@@ -73,21 +73,22 @@ Systemd start sequence (CA-0112): `de_capture.service` is
 channel socket listens under `socket_dir`, so the consumers can never
 start before the frame bus exists. `de_camera.service`,
 `de_tracker.service` and `de_perceive.service` each carry
-`After=` + `Requires=` + `PartOf=de_capture.service`: they start after
-de_capture, they fail without it, and a stop or restart of
-`de_capture.service` stops/restarts them too. `de_tracker.service`
-additionally orders `After=de_perceive.service` with `Wants=` (not
-`Requires=`): the tracker reads de_perceive observations when perceive
-runs, but still starts on its own when perceive is absent or fails.
-`de_capture` needs a binary built with libsystemd — the build links
-sd_notify only when `libsystemd-dev` is present, and a no-libsystemd
-binary never sends READY so the notify unit would time out.
-PartOf note (CA-0117): a `de_cameras.py apply` route change restarts
-`de_capture.service`, and the PartOf propagation restarts every
-consumer with it — the de_camera process dies, its WebRTC peer is
-gone, and the GCS video does not come back on its own. The operator
-closes the dead stream and requests it again; the freeze is unbounded
-otherwise, not the ~2 s the page hint suggests.
+`After=` + `Wants=de_capture.service`: they start after
+de_capture when both units start, and a manual consumer start pulls
+de_capture in. They do not carry `Requires=` or `PartOf=` (CA-0125):
+both relations stop the consumer when de_capture stops or restarts.
+Instead the consumer process stays running and reconnects to its
+frame-bus channel when the socket returns. This is the crash-recovery
+replacement — `Restart=on-failure` still restarts one crashed consumer
+alone, while a de_capture restart no longer kills the de_camera WebRTC
+peer. The camera control scripts still start and stop the full unit set
+explicitly. `de_tracker.service` additionally orders
+`After=de_perceive.service` with `Wants=` (not `Requires=`): the
+tracker reads de_perceive observations when perceive runs, but still
+starts on its own when perceive is absent or fails. `de_capture` needs
+a binary built with libsystemd — the build links sd_notify only when
+`libsystemd-dev` is present, and a no-libsystemd binary never sends
+READY so the notify unit would time out.
 
 ### First deploy — a board that ran a legacy wrapper mode (CA-0117)
 
