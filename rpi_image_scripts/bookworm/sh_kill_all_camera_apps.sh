@@ -42,7 +42,7 @@ kill_matching rpicam-vid
 kill_matching de_tracker
 kill_matching de_perceive
 kill_matching de_yolo_generic_rknn
-kill_matching de_camera
+kill_matching '(^|/)de_camera([[:space:]]|$)'
 kill_matching camera_manager_wrapper
 kill_matching ffmpeg
 kill_matching sh_camera_run_gimbal_camera.sh
