@@ -255,26 +255,45 @@ Python helper the Cockpit `de_plugin_cameras` page calls through
 - `de_cameras.py get` — Prints one JSON object: `cameras` (live from
   `<socket_dir>/state.json`, else the `camera.camera_list` block),
   `channels` (name, route, policy, consumers), `modules` (unit name,
-  installed = unit file exists, enabled, active, channel, route) and
+  installed = unit file exists, enabled, active, channel, route),
+  `video` (the camera keys de_camera streams, from
+  `de_camera.config.cameras.json` or the module config), `vision`
+  (`auto` when trk is `follow_stream`, else `fixed` plus the camera
+  key), `land` (the fixed Precision Landing camera key),
+  `perceive_channel` (the configured de_perceive channel),
+  `perceive_channel_ok` (true only when de_perceive reads `trk`) and
   `legacy_active` (true when a `LEGACY_CAM_SERVICES` unit is active).
 - `de_cameras.py apply '<json>' [--dry-run]` — Saves page edits:
+  `{"video": ["<key>"], "vision": {"mode": "auto|fixed",
+  "camera": "<key>"}, "land": "<key>", "modules": {"<name>":
+  true|false}}`. Every part except `modules` is optional. `video`
+  writes one fixed `stream_<key>` de_capture channel for each camera,
+  drops `stream_<key>` channels that left the set, and writes the
+  matching framebus `camera_list` in `de_camera.config.cameras.json`.
+  `vision` writes only the shared `trk` channel: `auto` means
+  `follow_stream` with no fixed route; `fixed` means policy `fixed`
+  and the selected camera. `land` is always fixed. The helper never
+  writes a separate de_perceive route. When de_perceive reads a channel
+  other than `trk`, a vision change refuses with a clear message.
+- The legacy apply form stays accepted for one release:
   `{"channels": {"<ch>": "<camera>|\"\"|follow_stream"}, "modules":
   {"<name>": true|false}}` (the get array forms are accepted too).
-  Compares with the current state, writes
-  `de_capture.config.cameras.json` (temp + rename, keeps one `.bak`)
-  with an explicit route for every channel — no reliance on the
-  single-camera auto-route. `de_capture` restarts only when a route
-  changed; only units that changed get `enable --now` /
-  `disable --now`. While a legacy unit is active, apply refuses and
-  changes nothing. `--dry-run` prints the planned write, restarts and
-  unit changes and does nothing.
-- Module → channel map: `de_camera` → `stream`, `de_tracker` → `trk`
-  (a `follow_stream` policy shows as `same-as-video`), `de_precland` →
-  `land`, `de_ir_camera` → `ir`, `de_perceive` → its configured
-  `frame_bus_channel` (default `trk`).
-- `de_capture.config.module.json` is never written — routes persist in
-  the overlay file only. Camera keys and names are lowercased on the
-  way in; a camera name resolves to its key.
+- Both overlay writes use temp + rename and keep one `.bak`. The
+  commented `de_capture.config.module.json` and
+  `de_camera.config.module.json` files are never written. `de_capture`
+  restarts only when its overlay file changes; `de_camera` restarts
+  only when its overlay file changes. Only units that changed get
+  `enable --now` / `disable --now`. While a legacy unit is active,
+  apply refuses and changes nothing. `--dry-run` prints the planned
+  writes, restarts and unit changes and does nothing.
+- Module → channel map: `de_camera` → `stream` for the legacy view,
+  `de_tracker` → `trk` (a `follow_stream` policy shows as
+  `same-as-video`), `de_precland` → `land`, `de_ir_camera` → `ir`,
+  `de_perceive` → `trk` (the shared Tracker + AI source; the configured
+  channel is reported only through `perceive_channel` /
+  `perceive_channel_ok`).
+- Camera keys are lowercased on the way in; a camera name or cam_id
+  resolves to its key.
 
 ## Production Restore — droneengage.local de_capture Test (CA-0075)
 

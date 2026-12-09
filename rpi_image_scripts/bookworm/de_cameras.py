@@ -3,9 +3,9 @@
 
 Reads the live de_capture state (or the module config when de_capture is
 down) and prints one JSON object. Applies page edits by writing the
-route overlay de_capture.config.cameras.json (plain JSON, temp+rename,
-one .bak) and by enabling/disabling the consumer units. The commented
-de_capture.config.module.json is never touched.
+de_capture route overlay and the de_camera camera-list overlay (plain
+JSON, temp+rename, one .bak each). The commented module config files are
+never touched.
 
 Usage:
   de_cameras.py get
@@ -16,18 +16,36 @@ get prints:
    "cameras":  [{"key","cam_id","name","backend","state","fps","restarts"}],
    "channels": [{"name","route","policy","consumers"}],
    "modules":  [{"name","unit","installed","enabled","active","channel","route"}],
+   "video":    ["<camera key>", ...],
+   "vision":   {"mode": "auto"|"fixed", "camera": "<camera key>"},
+   "land":     "<camera key>",
+   "perceive_channel": "<channel>",
+   "perceive_channel_ok": <bool>,
    "legacy_active": <bool>}
 
-apply takes the editable parts only (the get array forms are also accepted):
+apply takes the new page contract:
+  {"video": ["c270", "testcam2"],
+   "vision": {"mode": "fixed", "camera": "testcam2"},
+   "land": "c270",
+   "modules": {"de_camera": true, "de_tracker": false}}
+Every part except modules is optional. video writes one fixed
+stream_<key> de_capture channel per camera and one framebus entry per
+camera in de_camera.config.cameras.json. vision mode auto writes trk as
+follow_stream with no fixed route; mode fixed writes trk fixed to the
+camera. land is always fixed. de_perceive must read trk; the helper never
+writes a separate route for it.
+
+The legacy form stays accepted for one release:
   {"channels": {"stream": "cam0", "trk": "follow_stream", "ir": ""},
    "modules":  {"de_camera": true, "de_tracker": false}}
-A channel value is a camera key, cam_id or name (lowercased before use),
-"" to clear the route, or "follow_stream" to leave the channel to its
-follow_stream policy ("Same as video" on the page). A module value is
-the wanted on/off state; only units that changed get enable --now or
-disable --now. de_capture restarts only when a channel route changed.
-When a LEGACY_CAM_SERVICES unit is active, apply refuses and changes
-nothing.
+A legacy channel value is a camera key, cam_id or name, "" to clear the
+route, or "follow_stream" for the follow_stream policy.
+
+Only units that changed get enable --now or disable --now. de_capture
+restarts only when its overlay file changes; de_camera restarts only
+when its overlay file changes. When a LEGACY_CAM_SERVICES unit is
+active, apply refuses and changes nothing. Camera keys are converted to
+lowercase and accepted.
 """
 
 import json
@@ -41,8 +59,11 @@ import sys
 # where os.path.expanduser("~") resolves to /root.
 CAPTURE_CONFIG = "/home/pi/drone_engage/de_capture/de_capture.config.module.json"
 CAPTURE_OVERLAY = "/home/pi/drone_engage/de_capture/de_capture.config.cameras.json"
+CAMERA_CONFIG = "/home/pi/drone_engage/de_camera/de_camera.config.module.json"
+CAMERA_OVERLAY = "/home/pi/drone_engage/de_camera/de_camera.config.cameras.json"
 PERCEIVE_CONFIG = "/home/pi/drone_engage/de_perceive/de_perceive.config.module.json"
 CAPTURE_UNIT = "de_capture.service"
+CAMERA_UNIT = "de_camera.service"
 DEFAULT_SOCKET_DIR = "/tmp/de_capture"
 UNIT_DIRS = ("/etc/systemd/system", "/run/systemd/system",
              "/usr/lib/systemd/system", "/lib/systemd/system")
@@ -71,6 +92,7 @@ LEGACY_CAM_SERVICES = [
 ]
 
 FOLLOW_STREAM = "follow_stream"
+KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 
 
 def fail(message):
@@ -104,11 +126,11 @@ def load_jsonc(path):
         fail(f"cannot parse {path}: {e}")
 
 
-def load_overlay():
-    """The strict-JSON route overlay. A broken file is ignored, as
-    de_capture itself ignores it."""
+def load_strict_json(path):
+    """Parse a strict-JSON overlay. A missing or broken file is ignored,
+    as the modules ignore it."""
     try:
-        with open(CAPTURE_OVERLAY, "r") as f:
+        with open(path, "r") as f:
             data = json.load(f)
         return data if isinstance(data, dict) else {}
     except (FileNotFoundError, json.JSONDecodeError, OSError):
@@ -116,8 +138,18 @@ def load_overlay():
 
 
 def slugify(name):
-    """Same rule as de_capture: lowercase alnum kept, other chars -> _."""
-    return re.sub(r"_+", "_", re.sub(r"[^a-z0-9]+", "_", name.lower())).strip("_")
+    """Same rule as de_common cameraSlugify: lowercase alnum, other runs
+    -> _, a leading digit gets cam_, maximum 32 chars."""
+    out = re.sub(r"_+", "_", re.sub(r"[^a-z0-9]+", "_", name.lower())).strip("_")
+    if out and out[0].isdigit():
+        out = "cam_" + out
+    if len(out) > 32:
+        out = out[:32].rstrip("_")
+    return out
+
+
+def valid_key(key):
+    return isinstance(key, str) and KEY_RE.match(key) is not None
 
 
 def systemctl(*args):
@@ -168,7 +200,7 @@ def _dict(value):
 
 def merged_channels(module_cfg, overlay):
     """Effective channel table: name -> {camera, policy}. The overlay's
-    channels.<ch>.camera wins over the module config's."""
+    channels.<ch> values win over the module config's."""
     channels = {}
     for block in (_dict(_dict(module_cfg.get("capture")).get("channels")),
                   _dict(_dict(overlay.get("capture")).get("channels"))):
@@ -179,7 +211,7 @@ def merged_channels(module_cfg, overlay):
             if "camera" in entry:
                 cur["camera"] = entry.get("camera") or ""
             if "policy" in entry:
-                cur["policy"] = entry.get("policy") or "fixed"
+                cur["policy"] = (entry.get("policy") or "fixed").lower()
     return channels
 
 
@@ -212,10 +244,60 @@ def read_state(socket_dir):
         return None
 
 
+def de_camera_list_state():
+    """(overlay, entries, source): the de_camera camera_list that counts.
+    A valid overlay list replaces the module config list wholesale, even
+    when it is empty."""
+    overlay = load_strict_json(CAMERA_OVERLAY)
+    camera = _dict(overlay.get("camera"))
+    entries = camera.get("camera_list")
+    if isinstance(entries, list):
+        return overlay, entries, "overlay"
+
+    module_cfg = load_jsonc(CAMERA_CONFIG)
+    entries = _dict(module_cfg.get("camera")).get("camera_list")
+    if isinstance(entries, list):
+        return overlay, entries, "config"
+    return overlay, [], "config"
+
+
+def de_camera_entry_key(entry, index):
+    """The key de_camera derives for one camera_list entry."""
+    if not isinstance(entry, dict):
+        return f"cam_{index}"
+    raw_key = entry.get("key")
+    if isinstance(raw_key, str) and raw_key.strip():
+        key = raw_key.strip().lower()
+        if valid_key(key):
+            return key
+    name = entry.get("name")
+    if isinstance(name, str):
+        key = slugify(name)
+        if valid_key(key):
+            return key
+    return f"cam_{index}"
+
+
+def video_keys_from_entries(entries):
+    keys = []
+    # de_camera itself skips entries that are not objects or have no
+    # non-empty name; only the entries it can stream count here.
+    valid_entries = [e for e in entries
+                     if isinstance(e, dict)
+                     and isinstance(e.get("name"), str)
+                     and e.get("name")]
+    for i, entry in enumerate(valid_entries):
+        key = de_camera_entry_key(entry, i)
+        if key not in keys:
+            keys.append(key)
+    return keys
+
+
 def collect_state():
     """The merged current view used by both get and apply."""
     module_cfg = load_jsonc(CAPTURE_CONFIG)
-    overlay = load_overlay()
+    overlay = load_strict_json(CAPTURE_OVERLAY)
+    camera_overlay, video_entries, video_source = de_camera_list_state()
     capture = module_cfg.get("capture")
     if not isinstance(capture, dict):
         capture = {}
@@ -240,11 +322,15 @@ def collect_state():
                     for name, cfg in channels_cfg.items()]
         source = "config"
 
+    perceive_ch = perceive_channel()
     chan_by_name = {c["name"]: c for c in channels if c.get("name")}
     modules = []
     for name, fixed_ch in MODULE_CHANNELS.items():
         unit = f"{name}.service"
-        ch = fixed_ch if fixed_ch is not None else perceive_channel()
+        # de_perceive has no independent source in the page contract: it
+        # shares trk with de_tracker. Its real configured channel is
+        # reported only as perceive_channel / perceive_channel_ok.
+        ch = fixed_ch if fixed_ch is not None else "trk"
         chan = chan_by_name.get(ch, {})
         route = chan.get("route", "")
         if chan.get("policy") == FOLLOW_STREAM:
@@ -267,17 +353,12 @@ def collect_state():
         "channels_cfg": channels_cfg,
         "modules": modules,
         "overlay": overlay,
+        "camera_overlay": camera_overlay,
+        "video_entries": video_entries,
+        "video_source": video_source,
+        "video": video_keys_from_entries(video_entries),
+        "perceive_channel": perceive_ch,
         "legacy_active": [u for u in LEGACY_CAM_SERVICES if unit_active(u)],
-    }
-
-
-def public_state(state):
-    return {
-        "state_source": state["state_source"],
-        "cameras": state["cameras"],
-        "channels": state["channels"],
-        "modules": state["modules"],
-        "legacy_active": bool(state["legacy_active"]),
     }
 
 
@@ -288,6 +369,7 @@ def camera_resolver(cameras):
         key = cam.get("key")
         if not key:
             continue
+        key = str(key).lower()
         for alias in (key, cam.get("cam_id"), cam.get("name")):
             if alias:
                 lookup[str(alias).lower()] = key
@@ -295,97 +377,249 @@ def camera_resolver(cameras):
     return lookup
 
 
-def normalize_apply(data):
-    """Accept the dict form or the get-mirror array form; -> (channels,
-    modules) dicts."""
-    channels = data.get("channels", {})
-    if isinstance(channels, list):
-        channels = {c.get("name"): c.get("route", "") for c in channels
-                    if isinstance(c, dict) and c.get("name")}
-    modules = data.get("modules", {})
-    if isinstance(modules, list):
-        modules = {m.get("name"): bool(m.get("enabled")) for m in modules
-                   if isinstance(m, dict) and m.get("name")}
-    if not isinstance(channels, dict) or not isinstance(modules, dict):
-        fail("apply json needs 'channels' and 'modules' as objects or arrays")
-    return channels, modules
+def resolve_route_key(cameras, route):
+    """Resolve a state.json route (normally a cam_id) to a camera key."""
+    route = (route or "").strip()
+    if not route:
+        return ""
+    resolver = camera_resolver(cameras)
+    ref = route.lower()
+    return resolver.get(ref) or resolver.get(slugify(ref)) or ref
 
 
 def effective_routes(state):
     """Current route per channel, keyed by channel name. The live
     state.json route wins (resolved cam_id -> key); without it the
     merged config route counts."""
-    resolver = camera_resolver(state["cameras"])
     routes = {name: cfg["camera"]
               for name, cfg in state["channels_cfg"].items()}
     for c in state["channels"]:
         name = c.get("name")
         if not name:
             continue
-        live = (c.get("route") or "").strip()
-        routes[name] = resolver.get(live.lower(), live) if live else ""
+        routes[name] = resolve_route_key(state["cameras"], c.get("route"))
     return routes
 
 
-def resolve_routes(requested, state):
-    """(desired, current) route per channel. A requested channel takes
-    its resolved camera key; an unrequested one keeps its current route,
-    so every known channel lands in the overlay explicitly."""
+def channel_policy(state, name):
+    for chan in state["channels"]:
+        if chan.get("name") == name:
+            return (chan.get("policy") or "fixed").lower()
+    cfg = state["channels_cfg"].get(name, {})
+    return (cfg.get("policy") or "fixed").lower()
+
+
+def vision_from_state(state):
+    policy = channel_policy(state, "trk")
+    camera = effective_routes(state).get("trk", "")
+    return {
+        "mode": "auto" if policy == FOLLOW_STREAM else "fixed",
+        "camera": camera,
+    }
+
+
+def public_state(state):
+    return {
+        "state_source": state["state_source"],
+        "cameras": state["cameras"],
+        "channels": state["channels"],
+        "modules": state["modules"],
+        "video": state["video"],
+        "vision": vision_from_state(state),
+        "land": effective_routes(state).get("land", ""),
+        "perceive_channel": state["perceive_channel"],
+        "perceive_channel_ok": state["perceive_channel"] == "trk",
+        "legacy_active": bool(state["legacy_active"]),
+    }
+
+
+def normalize_modules(raw):
+    modules = raw if raw is not None else {}
+    if isinstance(modules, list):
+        modules = {m.get("name"): bool(m.get("enabled")) for m in modules
+                   if isinstance(m, dict) and m.get("name")}
+    if not isinstance(modules, dict):
+        fail("apply json needs 'modules' as an object or array")
+    return modules
+
+
+def normalize_legacy_channels(raw):
+    channels = raw if raw is not None else {}
+    if isinstance(channels, list):
+        channels = {c.get("name"): c.get("route", "") for c in channels
+                    if isinstance(c, dict) and c.get("name")}
+    if not isinstance(channels, dict):
+        fail("apply json needs 'channels' as an object or array")
+    return channels
+
+
+def resolve_camera_ref(raw, state, label):
+    """Resolve a key/cam_id/name to the canonical lowercase key. Unknown
+    refs are accepted only when no camera inventory exists."""
+    if not isinstance(raw, str) or not raw.strip():
+        fail(f"{label} needs a camera key")
+    ref = raw.strip().lower()
     resolver = camera_resolver(state["cameras"])
-    current = effective_routes(state)
-    req = {str(n).lower(): v for n, v in requested.items()}
+    key = resolver.get(ref) or resolver.get(slugify(ref))
+    if key:
+        return key.lower()
+    if state["cameras"]:
+        valid = sorted({str(c.get("key")).lower() for c in state["cameras"]
+                        if c.get("key")})
+        fail(f"unknown camera '{raw}' for {label} "
+             f"(known: {', '.join(valid)})")
+    if not valid_key(ref):
+        fail(f"invalid camera key '{raw}' for {label}")
+    return ref
 
-    desired = dict(current)
-    for name, raw in req.items():
-        if raw is None or str(raw).strip() == "":
-            desired[name] = ""
+
+def normalize_video(raw, state):
+    if not isinstance(raw, list):
+        fail("apply json needs 'video' as an array of camera keys")
+    keys = []
+    for item in raw:
+        key = resolve_camera_ref(item, state, "video")
+        if key not in keys:
+            keys.append(key)
+    return keys
+
+
+def normalize_vision(raw, state):
+    if not isinstance(raw, dict):
+        fail("apply json needs 'vision' as an object")
+    mode = str(raw.get("mode") or "").strip().lower()
+    if mode not in ("auto", "fixed"):
+        fail("vision mode must be 'auto' or 'fixed'")
+    if mode == "auto":
+        return {"mode": "auto", "camera": ""}
+    return {"mode": "fixed",
+            "camera": resolve_camera_ref(raw.get("camera"), state, "vision")}
+
+
+def normalize_land(raw, state):
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return ""
+    return resolve_camera_ref(raw, state, "land")
+
+
+def legacy_channel_edits(raw_channels, state):
+    edits = {}
+    for raw_name, raw_value in raw_channels.items():
+        name = str(raw_name).strip().lower()
+        if not name:
+            fail("legacy channel names must not be empty")
+        if raw_value is None or str(raw_value).strip() == "":
+            edits[name] = {"camera": "", "policy": "fixed"}
             continue
-        ref = str(raw).strip().lower()
+        ref = str(raw_value).strip().lower()
         if ref == FOLLOW_STREAM:
-            desired[name] = ""
+            edits[name] = {"camera": "", "policy": FOLLOW_STREAM}
             continue
-        key = resolver.get(ref) or resolver.get(slugify(ref))
-        if key is None:
-            if state["cameras"]:
-                valid = sorted({c.get("key") for c in state["cameras"]
-                                if c.get("key")})
-                fail(f"unknown camera '{raw}' for channel '{name}' "
-                     f"(known: {', '.join(valid)})")
-            key = slugify(ref)
-        desired[name] = key
-    return desired, current
+        edits[name] = {"camera": resolve_camera_ref(ref, state,
+                                                    f"channel '{name}'"),
+                       "policy": "fixed"}
+    return edits
 
 
-def plan_apply(data):
-    if not isinstance(data, dict):
-        fail("apply argument must be a JSON object")
-    req_channels, req_modules = normalize_apply(data)
-    state = collect_state()
+def capture_camera_lookup(state):
+    lookup = {}
+    for cam in state["cameras"]:
+        key = cam.get("key")
+        if key:
+            lookup[str(key).lower()] = cam
+    return lookup
 
-    if state["legacy_active"]:
-        fail("a legacy camera unit is active "
-             f"({', '.join(state['legacy_active'])}); refusing to change "
-             "the camera setup")
 
-    # desired routes: every channel pinned explicitly (no auto-route)
-    desired_routes, current_routes = resolve_routes(req_channels, state)
+def existing_video_lookup(state):
+    lookup = {}
+    valid_entries = [e for e in state["video_entries"]
+                     if isinstance(e, dict)
+                     and isinstance(e.get("name"), str)
+                     and e.get("name")]
+    for i, entry in enumerate(valid_entries):
+        lookup[de_camera_entry_key(entry, i)] = entry
+    return lookup
 
-    # overlay to write: existing content with channels.<ch>.camera updated
-    overlay = json.loads(json.dumps(state["overlay"]))
-    oc = _dict(overlay.get("capture"))
-    overlay["capture"] = oc
-    oc = _dict(oc.get("channels"))
-    overlay["capture"]["channels"] = oc
-    for name, route in desired_routes.items():
-        entry = oc.setdefault(name, {})
+
+def video_overlay_entries(video_keys, state):
+    """One de_camera framebus entry per selected video camera."""
+    capture_by_key = capture_camera_lookup(state)
+    existing_by_key = existing_video_lookup(state)
+    entries = []
+    for key in video_keys:
+        name = key
+        cam_id = key
+        cam = capture_by_key.get(key)
+        if cam:
+            name = cam.get("name") or name
+            cam_id = cam.get("cam_id") or cam_id
+        elif key in existing_by_key:
+            old = existing_by_key[key]
+            name = old.get("name") or name
+            cam_id = old.get("cam_id") or cam_id
+        entries.append({
+            "name": name,
+            "key": key,
+            "cam_id": cam_id,
+            "source": "framebus",
+            "frame_bus_channel": f"stream_{key}",
+        })
+    return entries
+
+
+def copy_overlay(overlay):
+    return json.loads(json.dumps(overlay))
+
+
+def build_capture_overlay(state, video_keys, channel_edits):
+    """Merge the wanted video/vision/land state into the de_capture
+    overlay. Other overlay keys and channel profile fields stay as they
+    are. Tool-owned stream_<key> channels that left the video set drop
+    out."""
+    overlay = copy_overlay(state["overlay"])
+    capture = _dict(overlay.get("capture"))
+    overlay["capture"] = capture
+    channels = _dict(capture.get("channels"))
+    capture["channels"] = channels
+
+    if video_keys is not None:
+        wanted_names = {f"stream_{key}" for key in video_keys}
+        for name in list(channels):
+            if name.startswith("stream_") and name not in wanted_names:
+                del channels[name]
+        for key in video_keys:
+            name = f"stream_{key}"
+            entry = channels.get(name)
+            if not isinstance(entry, dict):
+                entry = {}
+            else:
+                entry = dict(entry)
+            entry["camera"] = key
+            entry["policy"] = "fixed"
+            channels[name] = entry
+
+    for name, edit in channel_edits.items():
+        entry = channels.get(name)
         if not isinstance(entry, dict):
-            entry = oc[name] = {}
-        entry["camera"] = route
-    write_overlay = overlay != state["overlay"]
+            entry = {}
+        else:
+            entry = dict(entry)
+        entry["camera"] = edit["camera"]
+        entry["policy"] = edit["policy"]
+        channels[name] = entry
 
-    # a restart only when an effective route actually changes
-    restart = desired_routes != current_routes
+    return overlay
 
+
+def build_camera_overlay(state, video_keys):
+    overlay = copy_overlay(state["camera_overlay"])
+    camera = _dict(overlay.get("camera"))
+    overlay["camera"] = camera
+    camera["camera_list"] = video_overlay_entries(video_keys, state)
+    return overlay
+
+
+def plan_modules(req_modules, state):
     enable, disable = [], []
     known = {m["name"]: m for m in state["modules"]}
     for raw_name, want in req_modules.items():
@@ -403,26 +637,124 @@ def plan_apply(data):
                 enable.append(mod["unit"])
         elif mod["enabled"] or mod["active"]:
             disable.append(mod["unit"])
+    return enable, disable
 
-    return {
-        "changed": write_overlay or restart or bool(enable) or bool(disable),
-        "write_overlay": write_overlay,
+
+def perceive_block_message(state):
+    return ("de_perceive reads frame bus channel "
+            f"'{state['perceive_channel']}', not 'trk'; fix the "
+            "de_perceive config before changing the Tracker + AI source")
+
+
+def plan_apply(data):
+    if not isinstance(data, dict):
+        fail("apply argument must be a JSON object")
+    state = collect_state()
+
+    if state["legacy_active"]:
+        fail("a legacy camera unit is active "
+             f"({', '.join(state['legacy_active'])}); refusing to change "
+             "the camera setup")
+
+    new_form = any(k in data for k in ("video", "vision", "land"))
+    legacy_form = "channels" in data
+    if new_form and legacy_form:
+        fail("use either video/vision/land or the legacy channels form, not both")
+
+    video_keys = None
+    wanted_vision = None
+    wanted_land = None
+    channel_edits = {}
+
+    if new_form:
+        if "video" in data:
+            video_keys = normalize_video(data.get("video"), state)
+        if "vision" in data:
+            if state["perceive_channel"] != "trk":
+                fail(perceive_block_message(state))
+            wanted_vision = normalize_vision(data.get("vision"), state)
+            if wanted_vision["mode"] == "auto":
+                channel_edits["trk"] = {"camera": "", "policy": FOLLOW_STREAM}
+            else:
+                channel_edits["trk"] = {"camera": wanted_vision["camera"],
+                                        "policy": "fixed"}
+        if "land" in data:
+            wanted_land = normalize_land(data.get("land"), state)
+            channel_edits["land"] = {"camera": wanted_land, "policy": "fixed"}
+    else:
+        req_channels = normalize_legacy_channels(data.get("channels"))
+        requested_edits = legacy_channel_edits(req_channels, state)
+        if "trk" in requested_edits and state["perceive_channel"] != "trk":
+            fail(perceive_block_message(state))
+        if (state["perceive_channel"] != "trk"
+                and state["perceive_channel"] in requested_edits):
+            fail("de_perceive reads frame bus channel "
+                 f"'{state['perceive_channel']}'; this helper never writes "
+                 "a separate de_perceive route")
+
+        # Keep the one-release legacy behavior: a channels/modules apply
+        # writes every known channel route explicitly, so no channel falls
+        # back to the single-camera auto-route. The only exception is a
+        # wrongly configured de_perceive channel - the helper never writes
+        # a separate route for it.
+        routes = effective_routes(state)
+        for name, route in routes.items():
+            if (state["perceive_channel"] != "trk"
+                    and name == state["perceive_channel"]):
+                continue
+            channel_edits[name] = {"camera": route,
+                                   "policy": channel_policy(state, name)}
+        channel_edits.update(requested_edits)
+
+    req_modules = normalize_modules(data.get("modules"))
+    enable, disable = plan_modules(req_modules, state)
+
+    capture_overlay = copy_overlay(state["overlay"])
+    if video_keys is not None or channel_edits:
+        capture_overlay = build_capture_overlay(state, video_keys, channel_edits)
+    write_capture_overlay = capture_overlay != state["overlay"]
+
+    camera_overlay = copy_overlay(state["camera_overlay"])
+    if video_keys is not None:
+        camera_overlay = build_camera_overlay(state, video_keys)
+    write_camera_overlay = camera_overlay != state["camera_overlay"]
+
+    restart = []
+    if write_capture_overlay:
+        restart.append(CAPTURE_UNIT)
+    if write_camera_overlay:
+        restart.append(CAMERA_UNIT)
+
+    plan = {
+        "changed": (write_capture_overlay or write_camera_overlay
+                    or bool(enable) or bool(disable)),
+        "write_overlay": write_capture_overlay,
+        "write_camera_overlay": write_camera_overlay,
         "overlay_path": CAPTURE_OVERLAY,
-        "overlay": overlay,
-        "restart": [CAPTURE_UNIT] if restart else [],
+        "camera_overlay_path": CAMERA_OVERLAY,
+        "overlay": capture_overlay,
+        "camera_overlay": camera_overlay,
+        "restart": restart,
         "enable": enable,
         "disable": disable,
     }
+    if video_keys is not None:
+        plan["video"] = video_keys
+    if wanted_vision is not None:
+        plan["vision"] = wanted_vision
+    if wanted_land is not None:
+        plan["land"] = wanted_land
+    return plan
 
 
-def write_overlay_file(overlay):
-    if os.path.isfile(CAPTURE_OVERLAY):
-        shutil.copy2(CAPTURE_OVERLAY, CAPTURE_OVERLAY + ".bak")
-    tmp = CAPTURE_OVERLAY + ".tmp"
+def write_json_file(path, data):
+    if os.path.isfile(path):
+        shutil.copy2(path, path + ".bak")
+    tmp = path + ".tmp"
     with open(tmp, "w") as f:
-        json.dump(overlay, f, indent=2)
+        json.dump(data, f, indent=2)
         f.write("\n")
-    os.replace(tmp, CAPTURE_OVERLAY)
+    os.replace(tmp, path)
 
 
 def do_apply(data, dry_run):
@@ -431,17 +763,24 @@ def do_apply(data, dry_run):
         plan["dry_run"] = True
         print(json.dumps(plan, indent=2))
         return
+
     errors = []
+    writes = []
     if plan["write_overlay"]:
+        writes.append((CAPTURE_OVERLAY, plan["overlay"]))
+    if plan["write_camera_overlay"]:
+        writes.append((CAMERA_OVERLAY, plan["camera_overlay"]))
+    for path, content in writes:
         try:
-            write_overlay_file(plan["overlay"])
+            write_json_file(path, content)
         except OSError as e:
-            errors.append(f"write {CAPTURE_OVERLAY}: {e}")
-            result = {"ok": False, "changed": plan["changed"],
-                      "errors": errors}
-            print(json.dumps(result, indent=2))
-            print("ERROR: " + "; ".join(errors), file=sys.stderr)
-            sys.exit(1)
+            errors.append(f"write {path}: {e}")
+    if errors:
+        result = {"ok": False, "changed": plan["changed"], "errors": errors}
+        print(json.dumps(result, indent=2))
+        print("ERROR: " + "; ".join(errors), file=sys.stderr)
+        sys.exit(1)
+
     for unit in plan["restart"]:
         rc, _, err = systemctl("restart", unit)
         if rc != 0:
@@ -456,6 +795,7 @@ def do_apply(data, dry_run):
             errors.append(f"disable {unit}: {err or rc}")
     result = {"ok": not errors, "changed": plan["changed"],
               "write_overlay": plan["write_overlay"],
+              "write_camera_overlay": plan["write_camera_overlay"],
               "restart": plan["restart"],
               "enable": plan["enable"], "disable": plan["disable"]}
     if errors:
