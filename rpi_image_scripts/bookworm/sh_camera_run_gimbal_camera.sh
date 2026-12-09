@@ -9,7 +9,8 @@
 #   the v4l2loopback virtual camera labeled "DE-GIMBAL".
 #
 #   LEGACY PATH (CA-0060): feeds a virtual camera, never a physical one -
-#   kept for debug and the legacy camera_manager_wrapper modes.
+#   kept for debug and the legacy camera_manager_wrapper modes. It refuses
+#   to run while de_capture.service is active.
 #
 # Arguments:
 #   rtsp_url (optional)
@@ -46,6 +47,12 @@ if [ "$#" -gt 1 ]; then
     log_warn "Usage: $0 [rtsp_url]"
     log_warn "Example: $0"
     log_warn "Example: $0 rtsp://192.168.2.119:554/live/viewpro"
+    exit 1
+fi
+
+if systemctl is-active --quiet de_capture.service 2>/dev/null || pgrep -x de_capture >/dev/null 2>&1; then
+    log_error "de_capture.service is active - this legacy v4l2loopback script refuses to run."
+    log_warn "Stop the camera services with stop_rpi_cam.sh first, or use the frame bus."
     exit 1
 fi
 

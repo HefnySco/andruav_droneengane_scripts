@@ -40,10 +40,11 @@
 # the holding processes are logged when it cannot go.
 #
 # Note: when a wrapper unit starts or stops, camera_manager_wrapper runs
-# sh_kill_all_camera_apps.sh, which kills every process whose cmdline
-# matches 'de_camera' or 'camera_manager_wrapper'. This script's own
-# cmdline contains the mode name, so it re-execs itself with a clean
-# argv and passes the mode name in an env var instead.
+# sh_kill_all_camera_apps.sh. Older kill-script revisions used a broad
+# de_camera match that could kill this script's systemctl clients. The
+# current narrow match excludes the mode unit names, but this script still
+# re-execs itself with a clean argv and passes the mode name in an env var,
+# so a mixed old/new script set cannot kill it through that old match.
 
 if [ -z "$DE_CAM_CLEAN_ARGV" ]; then
     DE_CAM_CLEAN_ARGV=1 DE_CAM_MODE_ARG="${1:-}" exec bash "$0"
