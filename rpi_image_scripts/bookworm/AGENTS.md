@@ -82,6 +82,40 @@ runs, but still starts on its own when perceive is absent or fails.
 `de_capture` needs a binary built with libsystemd — the build links
 sd_notify only when `libsystemd-dev` is present, and a no-libsystemd
 binary never sends READY so the notify unit would time out.
+PartOf note (CA-0117): a `de_cameras.py apply` route change restarts
+`de_capture.service`, and the PartOf propagation restarts every
+consumer with it — the de_camera process dies, its WebRTC peer is
+gone, and the GCS video does not come back on its own. The operator
+closes the dead stream and requests it again; the freeze is unbounded
+otherwise, not the ~2 s the page hint suggests.
+
+### First deploy — a board that ran a legacy wrapper mode (CA-0117)
+
+Verified on rpi5 from `legacy:de_camera_teststream.service`
+(`camera_manager_wrapper -s` + ffmpeg testsrc2 → v4l2loopback + a
+wrapper-spawned de_camera):
+
+1. `sudo systemctl disable --now <legacy_mode_unit>` for the running
+   legacy camera unit — `legacy:de_camera_teststream.service` in the
+   test. Stop the other wrapper modes too if any are active.
+2. `sudo bash ~/scripts/sh_kill_all_camera_apps.sh` — kills leftover
+   rpicam-vid, ffmpeg feeders, camera_manager_wrapper and the
+   wrapper-spawned modules.
+3. Install the unit files:
+   `sudo cp ~/scripts/service/{de_capture,de_camera,de_tracker,de_perceive}.service /etc/systemd/system/`,
+   then `sudo systemctl daemon-reload`.
+4. Deploy a de_capture binary built with libsystemd into
+   `~/drone_engage/de_capture/de_capture` (versions before CA-0113 do
+   not read the overlay or write `state.json`), with
+   `de_capture.config.module.json` and any `.local` beside it.
+5. `sudo systemctl enable --now de_capture.service`, then
+   `sudo systemctl enable --now` each consumer in use
+   (`de_camera.service`, `de_tracker.service`, `de_perceive.service`) —
+   `Requires=`/`After=` order them after de_capture automatically.
+6. Verify: `systemctl is-active`/`is-enabled` shows all units
+   active+enabled, `pgrep -af 'rpicam-vid|ffmpeg|camera_manager_wrapper'`
+   returns nothing, and `<socket_dir>/state.json` lists every
+   configured camera and channel route.
 
 Direct device input stays a development option: the `legacy:<mode>`
 override, the `camera_manager_wrapper` unit files and the
