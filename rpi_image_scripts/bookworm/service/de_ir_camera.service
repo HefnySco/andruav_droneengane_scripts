@@ -1,0 +1,32 @@
+[Unit]
+Description=Drone Engage IR Camera - thermal detection and RGB+IR fusion on the de_capture frame bus Ver 1.0
+# Same contract as de_perceive: start only after de_capture reports
+# READY (CA-0112). Wants= pulls de_capture in but does not stop this
+# unit when de_capture restarts (CA-0125); the module reconnects to the
+# frame bus in-process. The MI48 sensor is on serial: the module keeps
+# running and retries the port (thermal_reconnect backoff) when the
+# sensor is absent, so the unit stays up on a board without hardware.
+After=network.target multi-user.target de_capture.service de_communicator.service
+Wants=de_capture.service
+Documentation=https://droneengage.com
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=/home/pi/drone_engage/de_ir_camera
+ExecStart=/home/pi/drone_engage/de_ir_camera/de_ir_camera -c /home/pi/drone_engage/de_ir_camera/de_ir_camera.config.module.json
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=10
+
+# No PrivateTmp here: the module reads a de_capture channel socket under
+# /tmp/de_capture and writes its own thermal/fused channel sockets under
+# /tmp/de_ir_camera for de_camera - both must stay visible.
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=de_ir_camera
+
+[Install]
+WantedBy=multi-user.target
