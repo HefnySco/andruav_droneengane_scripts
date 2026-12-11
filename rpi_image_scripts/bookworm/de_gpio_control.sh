@@ -14,8 +14,8 @@ ACTION="${1:-}"
 
 case "$ACTION" in
     enable)
-        echo -e "${YELLOW}Enable and start de_rpi_gpio...${NC}"
-        exec /home/pi/scripts/enable_and_restart_de_gpio.sh
+        echo -e "${YELLOW}Enable and start de_gpio.service...${NC}"
+        exec bash /home/pi/scripts/enable_and_restart_de_gpio.sh
         ;;
     restart)
         echo -e "${YELLOW}Restart de_rpi_gpio...${NC}"
