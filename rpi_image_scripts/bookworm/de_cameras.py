@@ -806,13 +806,99 @@ def do_apply(data, dry_run):
     print(json.dumps(result, indent=2))
 
 
+TESTCAM_UNIT = "de_testcam_feed.service"
+TESTCAM_DEVICE = "/dev/video99"
+TESTCAM_VIDEO_NR = 99
+
+
+def testcam_cam_id(module_cfg):
+    """The cam_id of the camera_list entry bound to the loopback device."""
+    cameras = (module_cfg.get("camera") or {}).get("camera_list") or []
+    for entry in cameras:
+        try:
+            if int(entry.get("device_num", -1)) == TESTCAM_VIDEO_NR:
+                return entry.get("cam_id") or entry.get("key")
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def testcam_state():
+    module_cfg = load_jsonc(CAPTURE_CONFIG) if os.path.isfile(CAPTURE_CONFIG) else {}
+    cam_id = testcam_cam_id(module_cfg)
+    cam_state = None
+    cam_fps = 0.0
+    if cam_id:
+        socket_dir = ((module_cfg.get("capture") or {}).get("socket_dir")
+                      or DEFAULT_SOCKET_DIR)
+        state = read_state(socket_dir)
+        for cam in (state or {}).get("cameras", []):
+            if cam.get("cam_id") == cam_id:
+                cam_state = cam.get("state")
+                cam_fps = cam.get("fps", 0.0)
+                break
+    label = ""
+    try:
+        label = open("/sys/class/video4linux/video%d/name" % TESTCAM_VIDEO_NR).read().strip()
+    except OSError:
+        pass
+    channels = []
+    if cam_id:
+        for ch in ((state or {}).get("channels", []) if cam_id else []):
+            if ch.get("route") == cam_id:
+                channels.append(ch.get("name"))
+    return {
+        "device": os.path.exists(TESTCAM_DEVICE),
+        "device_label": label,
+        "cam_id": cam_id,
+        "feeder_installed": unit_installed(TESTCAM_UNIT),
+        "feeder_enabled": unit_enabled(TESTCAM_UNIT),
+        "feeder_active": unit_active(TESTCAM_UNIT),
+        "capture_state": cam_state,
+        "capture_fps": cam_fps,
+        "routed_channels": channels,
+        "configured": cam_id is not None,
+    }
+
+
+def do_testcam(op):
+    if op == "status":
+        print(json.dumps(testcam_state(), indent=2))
+        return
+    if op not in ("on", "off"):
+        fail(f"unknown testcam operation '{op}'")
+    errors = []
+    if op == "on":
+        if not unit_installed(TESTCAM_UNIT):
+            fail(f"{TESTCAM_UNIT} is not installed")
+        rc, _, err = systemctl("enable", "--now", TESTCAM_UNIT)
+        if rc != 0:
+            errors.append(f"enable {TESTCAM_UNIT}: {err or rc}")
+    else:
+        rc, _, err = systemctl("disable", "--now", TESTCAM_UNIT)
+        if rc != 0:
+            errors.append(f"disable {TESTCAM_UNIT}: {err or rc}")
+    result = {"ok": not errors}
+    result.update(testcam_state())
+    if errors:
+        result["errors"] = errors
+        print(json.dumps(result, indent=2))
+        print("ERROR: " + "; ".join(errors), file=sys.stderr)
+        sys.exit(1)
+    print(json.dumps(result, indent=2))
+
+
 def main():
     if len(sys.argv) < 2:
-        print("Usage: de_cameras.py {get|apply '<json>' [--dry-run]}",
+        print("Usage: de_cameras.py {get|apply '<json>' [--dry-run]|testcam {status|on|off}}",
               file=sys.stderr)
         sys.exit(1)
 
     action = sys.argv[1].lower()
+    if action == "testcam":
+        op = sys.argv[2].lower() if len(sys.argv) > 2 else "status"
+        do_testcam(op)
+        return
     if action == "get":
         print(json.dumps(public_state(collect_state()), indent=2))
     elif action == "apply":

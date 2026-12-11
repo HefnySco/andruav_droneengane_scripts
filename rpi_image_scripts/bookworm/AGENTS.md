@@ -450,3 +450,13 @@ the way back. Stop rpi5's `de_*` services before powering production on
 - WiFi connection names follow the pattern `Wifi_<SSID>_Conn`.
 - The AP connection is always named `hotspot`.
 - All scripts are POSIX-compatible bash; no bashisms beyond arrays.
+
+## Test camera set (testcam)
+
+`de_cameras.py testcam status|on|off` controls the v4l2loopback test camera:
+`de_testcam_feed.service` (ffmpeg testsrc2 -> /dev/video99) plus
+`de_testcam.conf` (modprobe.d entry creating video99 as TestCam2 at boot).
+de_capture needs a `testcam` camera entry (v4l2, device_path /dev/video99,
+on_demand) with a `test` channel routed to it; de_camera needs a TestCam
+camera_list entry on frame_bus_channel test. The Cockpit Cameras page has
+the Test Camera card that drives these commands.
