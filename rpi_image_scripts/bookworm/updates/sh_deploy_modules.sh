@@ -34,6 +34,7 @@ declare -A DEPLOY_DIR=(
   [de_capture]="de_capture"
   [de_perceive]="de_perceive"
   [de_telnet]="de_telnet"
+  [de_ir_camera]="de_ir_camera"
 )
 
 # Keep this set in step with the arm-release-build module=all set.
