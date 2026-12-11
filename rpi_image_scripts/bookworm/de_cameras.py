@@ -293,14 +293,34 @@ def camera_policies(module_cfg, overlay):
     return policies
 
 
-def resolved_video_keys(entries, cameras, channels):
+def is_external_entry(entry, socket_dir):
+    """A de_camera entry that reads a frame-bus socket outside de_capture,
+    for example de_ir_camera's /tmp/de_ir_camera/thermal.sock. It is not
+    a capture camera: the page never lists it as a video camera and apply
+    keeps it in camera_list as it is."""
+    if not isinstance(entry, dict) or entry.get("source") != "framebus":
+        return False
+    sock = entry.get("frame_bus_socket")
+    if not isinstance(sock, str) or not sock.strip():
+        return False
+    base = os.path.normpath(socket_dir or DEFAULT_SOCKET_DIR)
+    return os.path.dirname(os.path.normpath(sock.strip())) != base
+
+
+def external_video_entries(state):
+    return [e for e in state["video_entries"]
+            if is_external_entry(e, state.get("socket_dir"))]
+
+
+def resolved_video_keys(entries, cameras, channels, socket_dir=None):
     """The capture camera key behind each de_camera camera_list entry.
 
     A framebus entry reads a de_capture channel, so its camera is the
     camera that channel routes to now. A hand-written entry such as
     {"key": "cam_test", "frame_bus_channel": "test"} then reports the
     capture key of the test camera, which the page can match. Entries
-    that cannot be resolved keep the key de_camera derives."""
+    that cannot be resolved keep the key de_camera derives. External
+    entries (is_external_entry) are left out."""
     chan_by_name = {c.get("name"): c for c in channels
                     if isinstance(c, dict) and c.get("name")}
     resolver = camera_resolver(cameras)
@@ -310,6 +330,8 @@ def resolved_video_keys(entries, cameras, channels):
                      and isinstance(e.get("name"), str)
                      and e.get("name")]
     for i, entry in enumerate(valid_entries):
+        if is_external_entry(entry, socket_dir):
+            continue
         key = ""
         bus_channel = entry.get("frame_bus_channel")
         if entry.get("source") == "framebus" and bus_channel:
@@ -396,7 +418,8 @@ def collect_state():
         "camera_overlay": camera_overlay,
         "video_entries": video_entries,
         "video_source": video_source,
-        "video": resolved_video_keys(video_entries, cameras, channels),
+        "video": resolved_video_keys(video_entries, cameras, channels,
+                                     socket_dir),
         "perceive_channel": perceive_ch,
         "legacy_active": [u for u in LEGACY_CAM_SERVICES if unit_active(u)],
     }
@@ -589,7 +612,8 @@ def existing_video_lookup(state):
 
 
 def video_overlay_entries(video_keys, state):
-    """One de_camera framebus entry per selected video camera."""
+    """One de_camera framebus entry per selected video camera, then the
+    external entries (de_ir_camera tracks) unchanged."""
     capture_by_key = capture_camera_lookup(state)
     existing_by_key = existing_video_lookup(state)
     entries = []
@@ -611,6 +635,7 @@ def video_overlay_entries(video_keys, state):
             "source": "framebus",
             "frame_bus_channel": f"stream_{key}",
         })
+    entries.extend(copy_overlay(e) for e in external_video_entries(state))
     return entries
 
 
