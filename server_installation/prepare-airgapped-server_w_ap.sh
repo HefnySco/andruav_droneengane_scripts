@@ -16,7 +16,7 @@ AP_IP='192.169.9.1/24'
 #Actual Domain Name will have .local - DO NOT WRITE .local in the name it will be added automatically.
 DOMAIN_NAME='airgap' 
 MIN_WEBRTC_PORTS=20000
-MAX_WEBRTC_PORTS=40000
+MAX_WEBRTC_PORTS=39999
 TURN_PWD='airgap:1234' ## check https://cloud.ardupilot.org/webclient-configuration.html
 
 ## NODEJS Version
@@ -377,6 +377,36 @@ if [[ ! -d droneengage_webclient ]]; then
 fi
 
 pushd $HOME/droneengage_webclient
+
+echo -e $BLUE "patching CONST_ICE_SERVERS for the airgapped coturn" $NC
+# The repo ships internet ICE entries (Google STUN, cloud.ardupilot.org).
+# An airgapped network cannot reach them. Point the webclient at the local coturn.
+TURN_USER="${TURN_PWD%%:*}"
+TURN_PASS="${TURN_PWD#*:}"
+export TURN_USER TURN_PASS DOMAIN_NAME
+python3 - <<'EOL'
+import os, re
+host = os.environ['DOMAIN_NAME'] + '.local'
+user = os.environ['TURN_USER']
+pw = os.environ['TURN_PASS']
+p = 'build/config.local.json'
+try:
+    raw = open(p).read()
+except FileNotFoundError:
+    raw = '{\n}\n'
+new_ice = '''"CONST_ICE_SERVERS": [
+        { "urls": "stun:%s:3478" },
+        { "urls": "turn:%s:3478", "credential": "%s", "username": "%s" },
+        { "urls": "turn:%s:3478?transport=tcp", "credential": "%s", "username": "%s" }
+    ]''' % (host, host, pw, user, host, pw, user)
+pat = re.compile(r'"CONST_ICE_SERVERS":\s*\[[^\]]*\]', re.S)
+out, n = pat.subn(new_ice, raw, count=1)
+if n == 0:
+    # no ICE block yet: insert one after the opening brace
+    out = re.sub(r'^\s*\{', '{\n    ' + new_ice + ',', raw, count=1)
+open(p, 'w').write(out)
+print('CONST_ICE_SERVERS patched for airgap')
+EOL
 
 echo -e $BLUE "creating ecosystem.config.js" $NC
 touch $HOME/droneengage_webclient/ecosystem.config.js

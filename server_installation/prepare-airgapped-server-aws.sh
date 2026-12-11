@@ -8,7 +8,7 @@ IP='3.36.244.106'
 MACHINE_IP=''
 EXTERNAL_IP=''  ## same as MACHINE_IP if MACHINE_IP is real ip.
 MIN_WEBRTC_PORTS=20000
-MAX_WEBRTC_PORTS=40000
+MAX_WEBRTC_PORTS=39999
 TURN_PWD='airgap:1234'
 
 REPOSITORY_AUTH='https://github.com/DroneEngage/droneenage_authenticator.git'
