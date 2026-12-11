@@ -18,16 +18,16 @@ case "$ACTION" in
         exec bash /home/pi/scripts/enable_and_restart_de_gpio.sh
         ;;
     restart)
-        echo -e "${YELLOW}Restart de_rpi_gpio...${NC}"
-        exec /home/pi/scripts/restart_de_gpio.sh
+        echo -e "${YELLOW}Restart de_gpio.service...${NC}"
+        exec bash /home/pi/scripts/restart_de_gpio.sh
         ;;
     stop)
-        echo -e "${YELLOW}Stop de_rpi_gpio...${NC}"
-        exec /home/pi/scripts/stop_de_gpio.sh
+        echo -e "${YELLOW}Stop de_gpio.service...${NC}"
+        exec bash /home/pi/scripts/stop_de_gpio.sh
         ;;
     disable)
-        echo -e "${YELLOW}Disable and stop de_rpi_gpio...${NC}"
-        exec /home/pi/scripts/disable_de_gpio.sh
+        echo -e "${YELLOW}Disable and stop de_gpio.service...${NC}"
+        exec bash /home/pi/scripts/disable_de_gpio.sh
         ;;
     *)
         echo -e "${RED}Unknown action: '${ACTION}'${NC}"
