@@ -19,6 +19,7 @@ get prints:
    "video":    ["<camera key>", ...],   # capture key behind each de_camera entry
    "vision":   {"mode": "auto"|"fixed", "camera": "<camera key>"},
    "land":     "<camera key>",
+   "ir":       "<camera key>",          # RGB camera de_ir_camera fuses with
    "perceive_channel": "<channel>",
    "perceive_channel_ok": <bool>,
    "legacy_active": <bool>}
@@ -27,12 +28,15 @@ apply takes the new page contract:
   {"video": ["c270", "testcam2"],
    "vision": {"mode": "fixed", "camera": "testcam2"},
    "land": "c270",
+   "ir": "c270",
    "modules": {"de_camera": true, "de_tracker": false}}
 Every part except modules is optional. video writes one fixed
 stream_<key> de_capture channel per camera and one framebus entry per
 camera in de_camera.config.cameras.json. vision mode auto writes trk as
 follow_stream with no fixed route; mode fixed writes trk fixed to the
-camera. land is always fixed. de_perceive must read trk; the helper never
+camera. land and ir are always fixed; ir is the RGB camera that
+de_ir_camera reads on the "ir" channel for the thermal/RGB fusion
+("" clears the route). de_perceive must read trk; the helper never
 writes a separate route for it.
 
 The legacy form stays accepted for one release:
@@ -463,6 +467,7 @@ def public_state(state):
         "video": state["video"],
         "vision": vision_from_state(state),
         "land": effective_routes(state).get("land", ""),
+        "ir": effective_routes(state).get("ir", ""),
         "perceive_channel": state["perceive_channel"],
         "perceive_channel_ok": state["perceive_channel"] == "trk",
         "legacy_active": bool(state["legacy_active"]),
@@ -536,6 +541,12 @@ def normalize_land(raw, state):
     if raw is None or (isinstance(raw, str) and not raw.strip()):
         return ""
     return resolve_camera_ref(raw, state, "land")
+
+
+def normalize_ir(raw, state):
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return ""
+    return resolve_camera_ref(raw, state, "ir")
 
 
 def legacy_channel_edits(raw_channels, state):
@@ -692,10 +703,10 @@ def plan_apply(data):
              f"({', '.join(state['legacy_active'])}); refusing to change "
              "the camera setup")
 
-    new_form = any(k in data for k in ("video", "vision", "land"))
+    new_form = any(k in data for k in ("video", "vision", "land", "ir"))
     legacy_form = "channels" in data
     if new_form and legacy_form:
-        fail("use either video/vision/land or the legacy channels form, not both")
+        fail("use either video/vision/land/ir or the legacy channels form, not both")
 
     video_keys = None
     wanted_vision = None
@@ -717,6 +728,9 @@ def plan_apply(data):
         if "land" in data:
             wanted_land = normalize_land(data.get("land"), state)
             channel_edits["land"] = {"camera": wanted_land, "policy": "fixed"}
+        if "ir" in data:
+            channel_edits["ir"] = {"camera": normalize_ir(data.get("ir"), state),
+                                   "policy": "fixed"}
     else:
         req_channels = normalize_legacy_channels(data.get("channels"))
         requested_edits = legacy_channel_edits(req_channels, state)
