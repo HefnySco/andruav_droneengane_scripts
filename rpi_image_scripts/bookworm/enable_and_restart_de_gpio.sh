@@ -9,19 +9,19 @@ NC='\033[0m' # No Color
 
 # Script to enable and start the DroneEngage GPIO module service
 
-echo -e "${YELLOW}Enabling and starting de_rpi_gpio.service...${NC}"
+echo -e "${YELLOW}Enabling and starting de_gpio.service...${NC}"
 
-# Enable and start de_rpi_gpio.service
-echo -e "${BLUE}Enabling and starting de_rpi_gpio.service...${NC}"
-if sudo systemctl unmask de_rpi_gpio.service && sudo systemctl enable de_rpi_gpio.service && sudo systemctl start de_rpi_gpio.service; then
-  echo -e "${GREEN}de_rpi_gpio.service enabled and started successfully.${NC}"
+# Enable and start de_gpio.service
+echo -e "${BLUE}Enabling and starting de_gpio.service...${NC}"
+if sudo systemctl unmask de_gpio.service && sudo systemctl enable de_gpio.service && sudo systemctl start de_gpio.service; then
+  echo -e "${GREEN}de_gpio.service enabled and started successfully.${NC}"
 else
-  echo -e "${RED}Failed to enable and start de_rpi_gpio.service.${NC}"
+  echo -e "${RED}Failed to enable and start de_gpio.service.${NC}"
 fi
 
-echo -e "${GREEN}de_rpi_gpio.service enabled and started.${NC}"
+echo -e "${GREEN}de_gpio.service enabled and started.${NC}"
 
 #User Info
 echo -e "${YELLOW}This script enables and starts the following service:${NC}"
-echo -e "${BLUE} - de_rpi_gpio.service${NC}"
+echo -e "${BLUE} - de_gpio.service${NC}"
 echo -e "${YELLOW}This service runs the DroneEngage GPIO module.${NC}"
