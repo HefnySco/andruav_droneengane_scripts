@@ -37,6 +37,8 @@ git checkout "$BUILD_BRANCH"
 # Using a clean fetch/reset to match the remote state exactly.
 git fetch origin_local "$BUILD_BRANCH"
 git reset --hard origin_local/"$BUILD_BRANCH"
+# Allow 'file' protocol just for this submodule update (needed for src/de_common)
+git -c protocol.file.allow=always submodule update --init --recursive
 
 # --- Cleanup ---
 echo -e "\n${BLUE}${BOLD}2. Cleaning previous build artifacts...${NC}"
