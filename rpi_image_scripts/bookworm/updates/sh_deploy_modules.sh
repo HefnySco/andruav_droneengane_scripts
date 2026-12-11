@@ -1,5 +1,7 @@
 #!/bin/bash
 # sh_deploy_modules.sh — Deploy release tarballs to ~/drone_engage preserving configs.
+# Release deploy scope: de_telnet is a deployed release module.
+# This script installs files only; it does not enable or start services.
 # Usage: bash sh_deploy_modules.sh <version> [module|all]
 # Example: bash sh_deploy_modules.sh 20260823
 #          bash sh_deploy_modules.sh 20260823 de_mavlink
@@ -31,9 +33,11 @@ declare -A DEPLOY_DIR=(
   [de_camera]="de_camera"
   [de_capture]="de_capture"
   [de_perceive]="de_perceive"
+  [de_telnet]="de_telnet"
 )
 
-ALL_MODULES=(de_comm de_mavlink de_rpi_gpio de_sdr de_tracking de_camera de_capture de_perceive)
+# Keep this set in step with the arm-release-build module=all set.
+ALL_MODULES=(de_comm de_mavlink de_rpi_gpio de_sdr de_tracking de_camera de_capture de_perceive de_telnet)
 
 if [[ "$TARGET" == "all" ]]; then
   MODULES="${ALL_MODULES[*]}"
