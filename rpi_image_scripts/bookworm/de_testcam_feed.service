@@ -5,7 +5,7 @@ After=multi-user.target
 [Service]
 Type=simple
 ExecStartPre=/bin/sh -c 'test -e /dev/video99 || /sbin/modprobe v4l2loopback'
-ExecStart=/usr/bin/ffmpeg -loglevel error -f lavfi -i testsrc2=size=640x480:rate=15 -pix_fmt yuv420p -f v4l2 /dev/video99
+ExecStart=/usr/bin/ffmpeg -loglevel error -re -f lavfi -i testsrc2=size=640x480:rate=15 -pix_fmt yuv420p -f v4l2 /dev/video99
 Restart=on-failure
 RestartSec=2
 

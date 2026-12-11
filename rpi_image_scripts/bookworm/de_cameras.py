@@ -16,7 +16,7 @@ get prints:
    "cameras":  [{"key","cam_id","name","backend","state","fps","restarts"}],
    "channels": [{"name","route","policy","consumers"}],
    "modules":  [{"name","unit","installed","enabled","active","channel","route"}],
-   "video":    ["<camera key>", ...],
+   "video":    ["<camera key>", ...],   # capture key behind each de_camera entry
    "vision":   {"mode": "auto"|"fixed", "camera": "<camera key>"},
    "land":     "<camera key>",
    "perceive_channel": "<channel>",
@@ -278,16 +278,44 @@ def de_camera_entry_key(entry, index):
     return f"cam_{index}"
 
 
-def video_keys_from_entries(entries):
+def camera_policies(module_cfg, overlay):
+    """Capture policy per camera key / cam_id (lowercase), overlay wins."""
+    policies = {}
+    for block in (_dict(_dict(module_cfg.get("capture")).get("cameras")),
+                  _dict(_dict(overlay.get("capture")).get("cameras"))):
+        for ref, entry in block.items():
+            if isinstance(entry, dict) and entry.get("policy"):
+                policies[str(ref).lower()] = str(entry["policy"]).lower()
+    return policies
+
+
+def resolved_video_keys(entries, cameras, channels):
+    """The capture camera key behind each de_camera camera_list entry.
+
+    A framebus entry reads a de_capture channel, so its camera is the
+    camera that channel routes to now. A hand-written entry such as
+    {"key": "cam_test", "frame_bus_channel": "test"} then reports the
+    capture key of the test camera, which the page can match. Entries
+    that cannot be resolved keep the key de_camera derives."""
+    chan_by_name = {c.get("name"): c for c in channels
+                    if isinstance(c, dict) and c.get("name")}
+    resolver = camera_resolver(cameras)
     keys = []
-    # de_camera itself skips entries that are not objects or have no
-    # non-empty name; only the entries it can stream count here.
     valid_entries = [e for e in entries
                      if isinstance(e, dict)
                      and isinstance(e.get("name"), str)
                      and e.get("name")]
     for i, entry in enumerate(valid_entries):
-        key = de_camera_entry_key(entry, i)
+        key = ""
+        bus_channel = entry.get("frame_bus_channel")
+        if entry.get("source") == "framebus" and bus_channel:
+            chan = chan_by_name.get(bus_channel) or {}
+            route = (chan.get("route") or "").strip()
+            if route:
+                key = resolve_route_key(cameras, route)
+        if not key:
+            entry_key = de_camera_entry_key(entry, i)
+            key = resolver.get(entry_key) or entry_key
         if key not in keys:
             keys.append(key)
     return keys
@@ -321,6 +349,14 @@ def collect_state():
                      "policy": cfg["policy"], "consumers": 0}
                     for name, cfg in channels_cfg.items()]
         source = "config"
+
+    policies = camera_policies(module_cfg, overlay)
+    for cam in cameras:
+        if isinstance(cam, dict) and "policy" not in cam:
+            pol = (policies.get(str(cam.get("key", "")).lower())
+                   or policies.get(str(cam.get("cam_id", "")).lower()))
+            if pol:
+                cam["policy"] = pol
 
     perceive_ch = perceive_channel()
     chan_by_name = {c["name"]: c for c in channels if c.get("name")}
@@ -356,7 +392,7 @@ def collect_state():
         "camera_overlay": camera_overlay,
         "video_entries": video_entries,
         "video_source": video_source,
-        "video": video_keys_from_entries(video_entries),
+        "video": resolved_video_keys(video_entries, cameras, channels),
         "perceive_channel": perceive_ch,
         "legacy_active": [u for u in LEGACY_CAM_SERVICES if unit_active(u)],
     }
@@ -828,6 +864,8 @@ def testcam_state():
     cam_id = testcam_cam_id(module_cfg)
     cam_state = None
     cam_fps = 0.0
+    cam_key = None
+    state = None
     if cam_id:
         socket_dir = ((module_cfg.get("capture") or {}).get("socket_dir")
                       or DEFAULT_SOCKET_DIR)
@@ -836,6 +874,7 @@ def testcam_state():
             if cam.get("cam_id") == cam_id:
                 cam_state = cam.get("state")
                 cam_fps = cam.get("fps", 0.0)
+                cam_key = cam.get("key")
                 break
     label = ""
     try:
@@ -851,6 +890,7 @@ def testcam_state():
         "device": os.path.exists(TESTCAM_DEVICE),
         "device_label": label,
         "cam_id": cam_id,
+        "key": cam_key or cam_id,
         "feeder_installed": unit_installed(TESTCAM_UNIT),
         "feeder_enabled": unit_enabled(TESTCAM_UNIT),
         "feeder_active": unit_active(TESTCAM_UNIT),
