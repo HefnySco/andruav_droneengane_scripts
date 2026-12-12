@@ -336,7 +336,9 @@ for mod in $MODULES; do
   #    as root, so pi cannot remove them). Any other failed removal is fatal.
   if ! clean_deploy_dir "$BASE/$deploy_dir"; then
     echo -e "${RED}CLEANUP FAIL: $mod - cannot remove old files in $BASE/$deploy_dir (root-owned?). Module NOT deployed.${NC}"
-    restore_configs "$CONF_BK" "$BASE/$deploy_dir" quiet
+    if ! restore_configs "$CONF_BK" "$BASE/$deploy_dir"; then
+      echo -e "${RED}CLEANUP FAIL: $mod - the saved config restore did not complete. The version file is unchanged.${NC}"
+    fi
     rm -rf "$CONF_BK" "$TMP"
     failed+=("$mod"); continue
   fi
@@ -344,7 +346,9 @@ for mod in $MODULES; do
   # 6. Copy new files from tarball (includes dotfiles; failure is fatal)
   if ! cp -a "$src_dir"/. "$BASE/$deploy_dir/"; then
     echo -e "${RED}COPY FAIL: $mod - cannot write new files to $BASE/$deploy_dir. Module NOT deployed.${NC}"
-    restore_configs "$CONF_BK" "$BASE/$deploy_dir" quiet
+    if ! restore_configs "$CONF_BK" "$BASE/$deploy_dir"; then
+      echo -e "${RED}COPY FAIL: $mod - the saved config restore did not complete. The version file is unchanged.${NC}"
+    fi
     rm -rf "$CONF_BK" "$TMP"
     failed+=("$mod"); continue
   fi
@@ -359,7 +363,7 @@ for mod in $MODULES; do
 
   # 8. Restore production configs (overwrite tarball defaults)
   if ! restore_configs "$CONF_BK" "$BASE/$deploy_dir"; then
-    echo -e "${RED}RESTORE FAIL: $mod - saved configs not put back. Module NOT deployed.${NC}"
+    echo -e "${RED}RESTORE FAIL: $mod - new files are in place, but the saved config restore did not complete. The version file is unchanged.${NC}"
     rm -rf "$CONF_BK" "$TMP"
     failed+=("$mod"); continue
   fi
