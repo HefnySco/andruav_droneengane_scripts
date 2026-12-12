@@ -20,9 +20,13 @@ get prints:
    "vision":   {"mode": "auto"|"fixed", "camera": "<camera key>"},
    "land":     "<camera key>",
    "ir":       "<camera key>",          # RGB camera de_ir_camera fuses with
+   "unassigned_devices": [{"by_path","by_id","card","node"}],
    "perceive_channel": "<channel>",
    "perceive_channel_ok": <bool>,
    "legacy_active": <bool>}
+
+Every camera object also carries device_path ("" when the camera_list
+entry has none), path_exists and resolved_node.
 
 apply takes the new page contract:
   {"video": ["c270", "testcam2"],
@@ -52,10 +56,12 @@ active, apply refuses and changes nothing. Camera keys are converted to
 lowercase and accepted.
 """
 
+import fcntl
 import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 
@@ -69,8 +75,16 @@ PERCEIVE_CONFIG = "/home/pi/drone_engage/de_perceive/de_perceive.config.module.j
 CAPTURE_UNIT = "de_capture.service"
 CAMERA_UNIT = "de_camera.service"
 DEFAULT_SOCKET_DIR = "/tmp/de_capture"
+V4L_BY_PATH_DIR = "/dev/v4l/by-path"
+V4L_BY_ID_DIR = "/dev/v4l/by-id"
 UNIT_DIRS = ("/etc/systemd/system", "/run/systemd/system",
              "/usr/lib/systemd/system", "/lib/systemd/system")
+
+# Linux VIDIOC_QUERYCAP on struct v4l2_capability (104 bytes), and the
+# two capability bits that make a node usable as a streaming camera.
+VIDIOC_QUERYCAP = 0x80685600
+V4L2_CAP_VIDEO_CAPTURE = 0x00000001
+V4L2_CAP_STREAMING = 0x04000000
 
 # The de_capture consumer modules the page can switch. name -> fixed
 # channel; de_perceive reads its channel from its own config instead.
@@ -202,6 +216,181 @@ def _dict(value):
     return value if isinstance(value, dict) else {}
 
 
+def capture_camera_entries(module_cfg, overlay):
+    """The de_capture camera_list that counts. As in de_capture, a valid
+    overlay list replaces the module config list wholesale."""
+    entries = _dict(overlay.get("camera")).get("camera_list")
+    if isinstance(entries, list):
+        return entries
+    entries = _dict(module_cfg.get("camera")).get("camera_list")
+    return entries if isinstance(entries, list) else []
+
+
+def capture_slugify(name):
+    """The de_capture manager's slug rule: lowercase alnum, every other
+    byte becomes _, edge underscores drop; runs are not collapsed."""
+    out = "".join(c.lower() if c.isalnum() else "_" for c in name).strip("_")
+    return out
+
+
+def capture_entry_key(entry, index):
+    if not isinstance(entry, dict):
+        return f"cam_{index}"
+    raw_key = entry.get("key")
+    if isinstance(raw_key, str) and raw_key.strip():
+        return raw_key.strip().lower()
+    name = entry.get("name")
+    if isinstance(name, str):
+        key = capture_slugify(name)
+        if key:
+            return key
+    return f"cam_{index}"
+
+
+def _aliases(*values):
+    out = set()
+    for value in values:
+        if value:
+            text = str(value).lower()
+            out.add(text)
+            out.add(slugify(text))
+            out.add(capture_slugify(text))
+    out.discard("")
+    return out
+
+
+def entry_matches_camera(entry, index, cam):
+    key = capture_entry_key(entry, index)
+    cam_id = entry.get("cam_id") or key
+    entry_aliases = _aliases(key, cam_id, entry.get("name"))
+    cam_aliases = _aliases(cam.get("key"), cam.get("cam_id"), cam.get("name"))
+    return bool(entry_aliases & cam_aliases)
+
+
+def annotate_camera_device_paths(cameras, entries):
+    """Add the configured stable-path state to each live/config camera."""
+    valid_entries = [e for e in entries if isinstance(e, dict)]
+    for cam in cameras:
+        if not isinstance(cam, dict):
+            continue
+        entry = None
+        for i, candidate in enumerate(valid_entries):
+            if entry_matches_camera(candidate, i, cam):
+                entry = candidate
+                break
+        device_path = ""
+        if entry is not None and isinstance(entry.get("device_path"), str):
+            device_path = entry.get("device_path").strip()
+        exists = bool(device_path) and os.path.exists(device_path)
+        cam["device_path"] = device_path
+        cam["path_exists"] = exists
+        cam["resolved_node"] = (canonical_video_node(os.path.realpath(device_path))
+                                if exists else "")
+
+
+def _c_string(raw):
+    return raw.split(b"\0", 1)[0].decode("utf-8", "replace")
+
+
+def probe_v4l2_node(node):
+    """VIDIOC_QUERYCAP for one node. capture_node is true only for a
+    streaming video-capture node; metadata-only nodes stay false."""
+    result = {"driver": "", "card": "", "capture_node": False}
+    try:
+        fd = os.open(node, os.O_RDWR | os.O_NONBLOCK)
+    except OSError:
+        return result
+    try:
+        buf = bytearray(104)
+        try:
+            fcntl.ioctl(fd, VIDIOC_QUERYCAP, buf, True)
+        except OSError:
+            return result
+        result["driver"] = _c_string(buf[0:16]).lower()
+        result["card"] = _c_string(buf[16:48])
+        _, capabilities, device_caps = struct.unpack_from("III", buf, 80)
+        caps = device_caps or capabilities
+        result["capture_node"] = bool(
+            caps & V4L2_CAP_VIDEO_CAPTURE and caps & V4L2_CAP_STREAMING)
+    finally:
+        os.close(fd)
+    return result
+
+
+def canonical_video_node(node):
+    base = os.path.basename(node)
+    if re.match(r"^video[0-9]+$", base):
+        return "/dev/" + base
+    return node
+
+
+def scan_v4l2_capture_devices(by_path_dir=V4L_BY_PATH_DIR,
+                              by_id_dir=V4L_BY_ID_DIR):
+    """Capture nodes visible through /dev/v4l/by-path/*-video-index0."""
+    devices = []
+    seen_nodes = set()
+    try:
+        names = sorted(os.listdir(by_path_dir))
+    except OSError:
+        names = []
+    try:
+        id_names = sorted(os.listdir(by_id_dir))
+    except OSError:
+        id_names = []
+
+    for name in names:
+        if not name.endswith("-video-index0"):
+            continue
+        by_path = os.path.join(by_path_dir, name)
+        raw_node = os.path.realpath(by_path)
+        node = canonical_video_node(raw_node)
+        if node in seen_nodes:
+            continue
+        probe = probe_v4l2_node(raw_node)
+        if not probe["capture_node"]:
+            continue
+        seen_nodes.add(node)
+        by_id = ""
+        for id_name in id_names:
+            candidate = os.path.join(by_id_dir, id_name)
+            if canonical_video_node(os.path.realpath(candidate)) == node:
+                by_id = candidate
+                break
+        devices.append({
+            "by_path": by_path,
+            "by_id": by_id,
+            "card": probe["card"],
+            "node": node,
+        })
+    return devices
+
+
+def entry_selects_node(entry, node, card):
+    """True when a camera_list entry selects this node. Selector precedence
+    matches de_capture: non-empty device_path, then device_num, then
+    device_name."""
+    if not isinstance(entry, dict):
+        return False
+    device_path = entry.get("device_path")
+    if isinstance(device_path, str) and device_path.strip():
+        return canonical_video_node(os.path.realpath(device_path.strip())) == node
+    try:
+        device_num = int(entry.get("device_num"))
+    except (TypeError, ValueError):
+        device_num = None
+    if device_num is not None:
+        return node == f"/dev/video{device_num}"
+    device_name = entry.get("device_name")
+    return isinstance(device_name, str) and bool(device_name) and card == device_name
+
+
+def unassigned_capture_devices(entries, devices):
+    valid_entries = [e for e in entries if isinstance(e, dict)]
+    return [dev for dev in devices
+            if not any(entry_selects_node(entry, dev["node"], dev["card"])
+                       for entry in valid_entries)]
+
+
 def merged_channels(module_cfg, overlay):
     """Effective channel table: name -> {camera, policy}. The overlay's
     channels.<ch> values win over the module config's."""
@@ -219,14 +408,13 @@ def merged_channels(module_cfg, overlay):
     return channels
 
 
-def config_cameras(module_cfg):
-    """Camera fallback list from the camera block (no live state)."""
+def config_cameras(module_cfg, overlay):
+    """Camera fallback list from the effective camera block (no live state)."""
     cameras = []
-    cam_list = _dict(module_cfg.get("camera")).get("camera_list", [])
-    for entry in cam_list:
+    for index, entry in enumerate(capture_camera_entries(module_cfg, overlay)):
         if not isinstance(entry, dict) or not entry.get("name"):
             continue
-        key = entry.get("key") or slugify(entry["name"])
+        key = capture_entry_key(entry, index)
         cameras.append({
             "key": key,
             "cam_id": entry.get("cam_id") or key,
@@ -352,6 +540,7 @@ def collect_state():
     module_cfg = load_jsonc(CAPTURE_CONFIG)
     overlay = load_strict_json(CAPTURE_OVERLAY)
     camera_overlay, video_entries, video_source = de_camera_list_state()
+    camera_entries = capture_camera_entries(module_cfg, overlay)
     capture = module_cfg.get("capture")
     if not isinstance(capture, dict):
         capture = {}
@@ -370,11 +559,15 @@ def collect_state():
                                  "policy": cfg["policy"], "consumers": 0})
         source = "state.json"
     else:
-        cameras = config_cameras(module_cfg)
+        cameras = config_cameras(module_cfg, overlay)
         channels = [{"name": name, "route": cfg["camera"],
                      "policy": cfg["policy"], "consumers": 0}
                     for name, cfg in channels_cfg.items()]
         source = "config"
+
+    annotate_camera_device_paths(cameras, camera_entries)
+    v4l2_devices = scan_v4l2_capture_devices()
+    unassigned = unassigned_capture_devices(camera_entries, v4l2_devices)
 
     policies = camera_policies(module_cfg, overlay)
     for cam in cameras:
@@ -420,6 +613,7 @@ def collect_state():
         "video_source": video_source,
         "video": resolved_video_keys(video_entries, cameras, channels,
                                      socket_dir),
+        "unassigned_devices": unassigned,
         "perceive_channel": perceive_ch,
         "legacy_active": [u for u in LEGACY_CAM_SERVICES if unit_active(u)],
     }
@@ -491,6 +685,7 @@ def public_state(state):
         "vision": vision_from_state(state),
         "land": effective_routes(state).get("land", ""),
         "ir": effective_routes(state).get("ir", ""),
+        "unassigned_devices": state["unassigned_devices"],
         "perceive_channel": state["perceive_channel"],
         "perceive_channel_ok": state["perceive_channel"] == "trk",
         "legacy_active": bool(state["legacy_active"]),
