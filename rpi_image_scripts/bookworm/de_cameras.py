@@ -90,6 +90,21 @@ VIDIOC_QUERYCAP = 0x80685600
 V4L2_CAP_VIDEO_CAPTURE = 0x00000001
 V4L2_CAP_STREAMING = 0x04000000
 
+# Non-camera drivers from de_capture's node probe in
+# droneengage_capture src/backends/capture_backend.cpp (kNonCameraDrivers):
+# the Pi CSI receiver, ISP and codec blocks, and the virtual loopback device.
+# rp1-cfe is the Pi 5 CSI receiver driver in the same platform pipeline.
+NON_CAMERA_DRIVERS = (
+    "unicam",
+    "rp1-cfe",
+    "pispbe",
+    "bcm2835-isp",
+    "bcm2835-codec",
+    "rpivid",
+    "v4l2 loopback",
+    "v4l2loopback",
+)
+
 # The de_capture consumer modules the page can switch. name -> fixed
 # channel; de_perceive reads its channel from its own config instead.
 MODULE_CHANNELS = {
@@ -386,7 +401,8 @@ def probe_v4l2_node(node):
         _, capabilities, device_caps = struct.unpack_from("III", buf, 80)
         caps = device_caps or capabilities
         result["capture_node"] = bool(
-            caps & V4L2_CAP_VIDEO_CAPTURE and caps & V4L2_CAP_STREAMING)
+            caps & V4L2_CAP_VIDEO_CAPTURE and caps & V4L2_CAP_STREAMING
+            and result["driver"] not in NON_CAMERA_DRIVERS)
     finally:
         os.close(fd)
     return result
