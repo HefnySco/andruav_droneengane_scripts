@@ -20,6 +20,7 @@ get prints:
    "vision":   {"mode": "auto"|"fixed", "camera": "<camera key>"},
    "land":     "<camera key>",
    "ir":       "<camera key>",          # RGB camera de_ir_camera fuses with
+   "ir_sensor": {"port","exists","node","usb_id","product","ok"},
    "unassigned_devices": [{"by_path","by_id","card","node"}],
    "perceive_channel": "<channel>",
    "perceive_channel_ok": <bool>,
@@ -51,9 +52,10 @@ route, or "follow_stream" for the follow_stream policy.
 
 Only units that changed get enable --now or disable --now. de_capture
 restarts only when its overlay file changes; de_camera restarts only
-when its overlay file changes. When a LEGACY_CAM_SERVICES unit is
-active, apply refuses and changes nothing. Camera keys are converted to
-lowercase and accepted.
+when its overlay file changes. de_ir_camera does not turn on without a
+supported IR sensor; turning it off is always allowed. When a
+LEGACY_CAM_SERVICES unit is active, apply refuses and changes nothing.
+Camera keys are converted to lowercase and accepted.
 """
 
 import fcntl
@@ -72,6 +74,8 @@ CAPTURE_OVERLAY = "/home/pi/drone_engage/de_capture/de_capture.config.cameras.js
 CAMERA_CONFIG = "/home/pi/drone_engage/de_camera/de_camera.config.module.json"
 CAMERA_OVERLAY = "/home/pi/drone_engage/de_camera/de_camera.config.cameras.json"
 PERCEIVE_CONFIG = "/home/pi/drone_engage/de_perceive/de_perceive.config.module.json"
+IR_CONFIG = "/home/pi/drone_engage/de_ir_camera/de_ir_camera.config.module.json"
+IR_SENSOR_USB_ID = "0416:b020"
 CAPTURE_UNIT = "de_capture.service"
 CAMERA_UNIT = "de_camera.service"
 DEFAULT_SOCKET_DIR = "/tmp/de_capture"
@@ -210,6 +214,68 @@ def perceive_channel():
     if isinstance(sock, str) and sock.endswith(".sock"):
         return os.path.basename(sock)[:-5].lower()
     return "trk"
+
+
+def read_sysfs_value(path):
+    try:
+        with open(path, "r") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def usb_device_from_sysfs(node, sys_root="/sys"):
+    if not node.startswith("/dev/"):
+        return {"usb_id": "", "product": ""}
+    sys_root = os.path.normpath(sys_root)
+    sys_device = os.path.join(sys_root, "class/tty", os.path.basename(node), "device")
+    if not os.path.exists(sys_device):
+        return {"usb_id": "", "product": ""}
+    current = os.path.realpath(sys_device)
+    for _ in range(8):
+        vendor = read_sysfs_value(os.path.join(current, "idVendor")).lower()
+        product_id = read_sysfs_value(os.path.join(current, "idProduct")).lower()
+        if vendor and product_id:
+            return {
+                "usb_id": vendor + ":" + product_id,
+                "product": read_sysfs_value(os.path.join(current, "product")),
+            }
+        parent = os.path.dirname(current)
+        inside_root = parent == sys_root or parent.startswith(sys_root + os.sep)
+        if parent == current or not inside_root:
+            break
+        current = parent
+    return {"usb_id": "", "product": ""}
+
+
+def ir_sensor_state():
+    cfg = load_jsonc(IR_CONFIG)
+    camera = cfg.get("camera") if isinstance(cfg.get("camera"), dict) else {}
+    port = camera.get("source_ir_port")
+    if not isinstance(port, str):
+        port = ""
+    exists = bool(port) and os.path.exists(port)
+    node = os.path.realpath(port) if exists else ""
+    usb = usb_device_from_sysfs(node) if node else {"usb_id": "", "product": ""}
+    return {
+        "port": port,
+        "exists": exists,
+        "node": node,
+        "usb_id": usb["usb_id"],
+        "product": usb["product"],
+        "ok": bool(exists and usb["usb_id"] == IR_SENSOR_USB_ID),
+    }
+
+
+def ir_sensor_block_message(state):
+    sensor = state.get("ir_sensor") or {}
+    port = sensor.get("port") or "<not configured>"
+    if not sensor.get("exists"):
+        detail = f"no IR sensor found at {port}"
+    else:
+        detail = f"unknown device at {port}"
+    return (f"cannot enable de_ir_camera: {detail}; the supported sensor "
+            f"is a Meridian MI48 with USB ID {IR_SENSOR_USB_ID}")
 
 
 def _dict(value):
@@ -615,6 +681,7 @@ def collect_state():
                                      socket_dir),
         "unassigned_devices": unassigned,
         "perceive_channel": perceive_ch,
+        "ir_sensor": ir_sensor_state(),
         "legacy_active": [u for u in LEGACY_CAM_SERVICES if unit_active(u)],
     }
 
@@ -688,6 +755,7 @@ def public_state(state):
         "unassigned_devices": state["unassigned_devices"],
         "perceive_channel": state["perceive_channel"],
         "perceive_channel_ok": state["perceive_channel"] == "trk",
+        "ir_sensor": state["ir_sensor"],
         "legacy_active": bool(state["legacy_active"]),
     }
 
@@ -901,6 +969,8 @@ def plan_modules(req_modules, state):
             if not (mod["enabled"] and mod["active"]):
                 if not mod["installed"]:
                     fail(f"cannot enable {name}: unit file is not installed")
+                if name == "de_ir_camera" and not state["ir_sensor"].get("ok"):
+                    fail(ir_sensor_block_message(state))
                 enable.append(mod["unit"])
         elif mod["enabled"] or mod["active"]:
             disable.append(mod["unit"])
