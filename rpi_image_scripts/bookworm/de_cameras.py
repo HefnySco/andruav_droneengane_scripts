@@ -282,14 +282,23 @@ def _dict(value):
     return value if isinstance(value, dict) else {}
 
 
-def capture_camera_entries(module_cfg, overlay):
-    """The de_capture camera_list that counts. As in de_capture, a valid
-    overlay list replaces the module config list wholesale."""
+def capture_camera_list_state(module_cfg, overlay):
+    """(entries, has_list) for the de_capture camera_list that counts.
+    As in de_capture, a valid overlay list replaces the module config
+    list wholesale. An empty list is still list mode; scan mode means
+    no valid list at all."""
     entries = _dict(overlay.get("camera")).get("camera_list")
     if isinstance(entries, list):
-        return entries
+        return entries, True
     entries = _dict(module_cfg.get("camera")).get("camera_list")
-    return entries if isinstance(entries, list) else []
+    if isinstance(entries, list):
+        return entries, True
+    return [], False
+
+
+def capture_camera_entries(module_cfg, overlay):
+    """The de_capture camera_list that counts."""
+    return capture_camera_list_state(module_cfg, overlay)[0]
 
 
 def capture_slugify(name):
@@ -450,7 +459,35 @@ def entry_selects_node(entry, node, card):
     return isinstance(device_name, str) and bool(device_name) and card == device_name
 
 
-def unassigned_capture_devices(entries, devices):
+def scan_mode_camera_nodes(cameras):
+    """Video nodes scan-mode de_capture cameras own.
+
+    state.json has no node field today, but scan-mode v4l2 cameras are
+    named videoN after the node the manager opened. The node and path
+    fields are accepted too so a future state file needs no helper
+    change."""
+    nodes = set()
+    for cam in cameras:
+        if not isinstance(cam, dict):
+            continue
+        for field in ("node", "resolved_node", "device_path"):
+            value = cam.get(field)
+            if isinstance(value, str) and value.strip():
+                nodes.add(canonical_video_node(os.path.realpath(value.strip())))
+        for field in ("name", "key", "cam_id"):
+            value = cam.get(field)
+            if not isinstance(value, str):
+                continue
+            match = re.fullmatch(r"video([0-9]+)", value.strip().lower())
+            if match:
+                nodes.add("/dev/video" + match.group(1))
+    return nodes
+
+
+def unassigned_capture_devices(entries, devices, scan_mode=False, cameras=None):
+    if scan_mode:
+        used_nodes = scan_mode_camera_nodes(cameras or [])
+        return [dev for dev in devices if dev["node"] not in used_nodes]
     valid_entries = [e for e in entries if isinstance(e, dict)]
     return [dev for dev in devices
             if not any(entry_selects_node(entry, dev["node"], dev["card"])
@@ -606,7 +643,7 @@ def collect_state():
     module_cfg = load_jsonc(CAPTURE_CONFIG)
     overlay = load_strict_json(CAPTURE_OVERLAY)
     camera_overlay, video_entries, video_source = de_camera_list_state()
-    camera_entries = capture_camera_entries(module_cfg, overlay)
+    camera_entries, capture_has_list = capture_camera_list_state(module_cfg, overlay)
     capture = module_cfg.get("capture")
     if not isinstance(capture, dict):
         capture = {}
@@ -633,7 +670,9 @@ def collect_state():
 
     annotate_camera_device_paths(cameras, camera_entries)
     v4l2_devices = scan_v4l2_capture_devices()
-    unassigned = unassigned_capture_devices(camera_entries, v4l2_devices)
+    unassigned = unassigned_capture_devices(camera_entries, v4l2_devices,
+                                            scan_mode=not capture_has_list,
+                                            cameras=cameras)
 
     policies = camera_policies(module_cfg, overlay)
     for cam in cameras:
