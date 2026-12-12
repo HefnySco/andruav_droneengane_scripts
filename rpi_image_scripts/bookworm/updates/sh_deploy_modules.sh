@@ -358,7 +358,11 @@ for mod in $MODULES; do
   fi
 
   # 8. Restore production configs (overwrite tarball defaults)
-  restore_configs "$CONF_BK" "$BASE/$deploy_dir"
+  if ! restore_configs "$CONF_BK" "$BASE/$deploy_dir"; then
+    echo -e "${RED}RESTORE FAIL: $mod - saved configs not put back. Module NOT deployed.${NC}"
+    rm -rf "$CONF_BK" "$TMP"
+    failed+=("$mod"); continue
+  fi
   rm -rf "$CONF_BK"
 
   # 9. Permissions
