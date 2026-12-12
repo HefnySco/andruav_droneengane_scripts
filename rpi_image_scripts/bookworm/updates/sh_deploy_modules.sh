@@ -70,14 +70,24 @@ clean_deploy_dir() {
   return 0
 }
 
+# Put saved config files back into $2. Never silent: each failed copy prints
+# a warning that names the file. Tries all files, returns 1 if any failed.
 restore_configs() {
-  local from="$1" to="$2" quiet="${3:-}" cf
-  mkdir -p "$to"
+  local from="$1" to="$2" quiet="${3:-}" cf rc=0
+  if ! mkdir -p "$to"; then
+    echo -e "${RED}RESTORE FAIL: cannot create $to - saved configs NOT restored${NC}"
+    return 1
+  fi
   for cf in "$from"/*; do
     [[ -f "$cf" ]] || continue
-    cp "$cf" "$to/" || return 1
+    if ! cp "$cf" "$to/"; then
+      echo -e "${RED}RESTORE FAIL: cannot restore $(basename "$cf") to $to - the module may have no config${NC}"
+      rc=1
+      continue
+    fi
     [[ -n "$quiet" ]] || echo -e "${YELLOW}Restored: $(basename "$cf")${NC}"
   done
+  return $rc
 }
 
 migrate_de_perceive_config() {
