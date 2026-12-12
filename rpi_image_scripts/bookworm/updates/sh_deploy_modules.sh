@@ -53,6 +53,33 @@ echo
 failed=()
 deployed=()
 
+# Remove old release files from $1. Keeps logs/ dirs, *.log files and
+# __pycache__ dirs. Returns non-zero if any other file cannot be removed.
+clean_deploy_dir() {
+  local dir="$1"
+  [[ -d "$dir" ]] || return 0
+  find "$dir" \( -name logs -o -name __pycache__ \) -prune -o \
+       \( -type f -o -type l \) ! -name '*.log' -print0 | xargs -0 -r rm -f || return 1
+  # drop directories left empty; directories that still hold kept files stay
+  find "$dir" -mindepth 1 -depth -type d -empty -delete || return 1
+  # nothing but kept runtime files may remain
+  local left
+  left=$(find "$dir" \( -name logs -o -name __pycache__ \) -prune -o \
+         \( -type f -o -type l \) ! -name '*.log' -print | head -n 1)
+  [[ -z "$left" ]] || return 1
+  return 0
+}
+
+restore_configs() {
+  local from="$1" to="$2" quiet="${3:-}" cf
+  mkdir -p "$to"
+  for cf in "$from"/*; do
+    [[ -f "$cf" ]] || continue
+    cp "$cf" "$to/" || return 1
+    [[ -n "$quiet" ]] || echo -e "${YELLOW}Restored: $(basename "$cf")${NC}"
+  done
+}
+
 migrate_de_perceive_config() {
   local saved_config="$1"
   local packaged_config="$2"
@@ -294,14 +321,23 @@ for mod in $MODULES; do
     [[ -f "$cf" ]] && cp "$cf" "$CONF_BK/" 2>/dev/null
   done
 
-  # 5. Remove old deploy dir contents (binaries + scripts) but keep dir
-  #    Actually, replace the whole dir then restore configs
-  rm -rf "$BASE/$deploy_dir"
-  mkdir -p "$BASE/$deploy_dir"
+  # 5. Remove old release files. Runtime files are kept on purpose:
+  #    logs/ dirs, *.log files and __pycache__ dirs (services may create them
+  #    as root, so pi cannot remove them). Any other failed removal is fatal.
+  if ! clean_deploy_dir "$BASE/$deploy_dir"; then
+    echo -e "${RED}CLEANUP FAIL: $mod - cannot remove old files in $BASE/$deploy_dir (root-owned?). Module NOT deployed.${NC}"
+    restore_configs "$CONF_BK" "$BASE/$deploy_dir" quiet
+    rm -rf "$CONF_BK" "$TMP"
+    failed+=("$mod"); continue
+  fi
 
-  # 6. Copy new files from tarball
-  cp -r "$src_dir"/* "$BASE/$deploy_dir/" 2>/dev/null || true
-  cp -r "$src_dir"/.* "$BASE/$deploy_dir/" 2>/dev/null || true
+  # 6. Copy new files from tarball (includes dotfiles; failure is fatal)
+  if ! cp -a "$src_dir"/. "$BASE/$deploy_dir/"; then
+    echo -e "${RED}COPY FAIL: $mod - cannot write new files to $BASE/$deploy_dir. Module NOT deployed.${NC}"
+    restore_configs "$CONF_BK" "$BASE/$deploy_dir" quiet
+    rm -rf "$CONF_BK" "$TMP"
+    failed+=("$mod"); continue
+  fi
 
   # 7. Migrate a legacy de_perceive video config before restoring it
   if [[ "$mod" == "de_perceive" ]]; then
@@ -312,9 +348,7 @@ for mod in $MODULES; do
   fi
 
   # 8. Restore production configs (overwrite tarball defaults)
-  for cf in "$CONF_BK"/*; do
-    [[ -f "$cf" ]] && cp "$cf" "$BASE/$deploy_dir/" && echo -e "${YELLOW}Restored: $(basename "$cf")${NC}"
-  done
+  restore_configs "$CONF_BK" "$BASE/$deploy_dir"
   rm -rf "$CONF_BK"
 
   # 9. Permissions
