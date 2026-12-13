@@ -9,7 +9,8 @@
 # What it resets in ~/drone_engage:
 #   - de_comm login placeholders (updateConfig: userName, accessCode, auth_ip).
 #     unitID and unitDescription stay as they are.
-#   - per-copy identity in every *.local file: module_key and party_id are
+#   - per-copy identity in every *.local file (also in the simulator
+#     instances folder): module_key and party_id are
 #     removed, all other keys stay. Each module makes a new module_key, and
 #     de_comm a new party_id, on the first boot of each copy.
 #   - the tool-written camera files de_capture.config.cameras.json and
@@ -30,6 +31,7 @@ done
 
 DE_DIR=${DE_DIR:-/home/pi/drone_engage}
 SCRIPTS_DIR=${SCRIPTS_DIR:-/home/pi/scripts}
+SIM_INST_DIR=${SIM_INST_DIR:-/home/pi/simulator/sim_de_mavlink_instances}
 
 # run: execute the command, or only print it in dry-run mode.
 run() {
@@ -79,8 +81,11 @@ fi
 
 # 2. Per-copy identity in *.local: remove module_key and party_id, keep the
 #    rest (unitID, unitDescription and real overrides).
+#    The simulator instances (droneA, droneB) have their own *.local files.
 echo "2. Removing module_key and party_id from *.local files..."
-find "$DE_DIR" -type f -name "*.local" -print0 | while IFS= read -r -d '' f; do
+LOCAL_DIRS=("$DE_DIR")
+[ -d "$SIM_INST_DIR" ] && LOCAL_DIRS+=("$SIM_INST_DIR")
+find "${LOCAL_DIRS[@]}" -type f -name "*.local" -print0 | while IFS= read -r -d '' f; do
     sudo python3 - "$f" "$DRY_RUN" <<'PY'
 import json, os, sys
 path, dry = sys.argv[1], sys.argv[2] == "1"
