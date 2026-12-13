@@ -1,6 +1,7 @@
 [Unit]
 Description=Check for AP activation file and run script
-After=local-fs.target
+Wants=NetworkManager.service
+After=local-fs.target NetworkManager.service
 
 [Service]
 Type=oneshot

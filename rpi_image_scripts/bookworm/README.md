@@ -7,6 +7,9 @@ This folder contains helper and management scripts for Raspberry Pi OS (Bookworm
 - **c_helpers/**
   C++ helper utilities. Contains `updateConfig` — a tool to update DroneEngage JSON config files with username, access code, and server settings. Includes file locking, backup creation, and disk space checks.
 
+- **mesh/**
+  Mesh network profile scripts. They configure a mother access point or a child Wi-Fi client for board use and for Studio network namespaces.
+
 - **service/**
   Systemd service unit files for DroneEngage modules: `de_communicator.service`, `de_mavlink.service`, `de_camera.service`, `de_capture.service`, `de_tracker.service`, `de_perceive.service`, `de_camera_rpi_cam.service`, `de_camera_tracker.service`, `de_camera_imx_ai.service`, `de_camera_perceive.service`, `de_camera_teststream.service`, `de_gpio.service`, `de_pysenxor_stream.service`, and `check-and-run.service`. The `de_camera_*` units are the legacy `camera_manager_wrapper` pipeline — development/fallback only; the release camera modes run the `de_capture`/`de_camera`/`de_tracker`/`de_perceive` units.
 
@@ -50,6 +53,36 @@ This folder contains helper and management scripts for Raspberry Pi OS (Bookworm
 
 - **wifi_clean_all_non_ap.sh**
   Removes all NetworkManager connections except the hotspot AP (`hotspot`). Useful for cleaning up stale Wi-Fi profiles while preserving the access point configuration.
+
+- **mesh/mesh_network.sh**
+  Controls the mesh network profile. Use `apply` for a board systemd service. Use `foreground --netns <name>` for Studio network namespaces. Use `dry-run` to print the generated `hostapd`, `dnsmasq`, and `wpa_supplicant` configs without a system change. Package installation is a separate step:
+
+  ```bash
+  sudo ./mesh/mesh_network.sh install-packages
+  ```
+
+  A mother runs `hostapd` and `dnsmasq` on the explicit `--ap-if` interface. Every mother uses the same fixed gateway IP: `192.168.77.1/24`. The DHCP range is `192.168.77.50` to `192.168.77.150`. Add `--uplink-if <iface>` to enable forwarding and NAT through that interface.
+
+  The mother SSID follows the pattern `DE_MESH_<MOTHER_NAME>`. The default `<MOTHER_NAME>` is the host name in upper case, with other characters replaced by `_`. For example, host `rpi5` uses `DE_MESH_RPI5`. Use `--ssid` only when a different mesh SSID is required.
+
+  A child runs `wpa_supplicant` on the explicit `--client-if` interface. Give each possible mother SSID with a repeated `--mother-ssid` option. The first entry has the highest priority.
+
+  The mother accepts both `WPA-PSK` and `WPA-PSK-SHA256`. This keeps the advertised RSN information aligned on Raspberry Pi Wi-Fi firmware while older clients can still use `WPA-PSK`.
+
+  The WPA2 passphrase source is, in priority order: `--passphrase-file <file>`, `DE_MESH_PASSPHRASE_FILE`, `DE_MESH_PASSPHRASE`, then `/etc/de_mesh/passphrase`. The file must contain only the passphrase on its first line. `apply` copies it to `/etc/de_mesh/passphrase` with mode `0600`. Do not commit a real passphrase.
+
+  Examples:
+
+  ```bash
+  ./mesh/mesh_network.sh dry-run mother --ap-if wlan0 --uplink-if eth0
+  ./mesh/mesh_network.sh dry-run child --client-if wlan0 --mother-ssid DE_MESH_RPI5
+  sudo ./mesh/mesh_network.sh apply mother --ap-if wlan0 --uplink-if eth0 --passphrase-file ./mesh.passphrase
+  sudo ./mesh/mesh_network.sh apply child --client-if wlan0 --mother-ssid DE_MESH_RPI5 --passphrase-file ./mesh.passphrase
+  sudo ./mesh/mesh_network.sh foreground mother --ap-if wlan0 --uplink-if veth0 --netns mother0 --passphrase-file ./mesh.passphrase
+  sudo ./mesh/mesh_network.sh disable --interface wlan0
+  ```
+
+  `foreground` makes no `apt-get` or `systemctl` call. It configures only the interface inside the selected namespace, starts the daemons in the foreground, and removes its runtime addresses and NAT rules when it stops.
 
 ## Camera and Video
 

@@ -11,7 +11,7 @@ RED='\033[1;31m'
 YELLOW='\033[1;33m'
 NC='\033[0m'
 
-if pgrep -x de_capture >/dev/null 2>&1; then
+if systemctl is-active --quiet de_capture.service 2>/dev/null || pgrep -x de_capture >/dev/null 2>&1; then
     echo -e "${RED}de_capture owns the Raspberry Pi cameras - this legacy script must not open them.${NC}"
     echo -e "${YELLOW}Stop de_capture (stop_rpi_cam.sh) first, or read the frames through the frame bus.${NC}"
     exit 1

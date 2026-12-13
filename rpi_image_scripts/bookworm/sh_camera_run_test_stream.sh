@@ -9,7 +9,8 @@
 #   it as raw video to the v4l2loopback virtual camera labeled "test_stream".
 #
 #   LEGACY PATH (CA-0060): feeds a virtual camera, never a physical one -
-#   kept for debug and the legacy camera_manager_wrapper modes.
+#   kept for debug and the legacy camera_manager_wrapper modes. It refuses
+#   to run while de_capture.service is active.
 #
 # Arguments:
 #   None.
@@ -40,6 +41,12 @@ log_error() {
 CAM_LABEL_PREFIX="test_stream"
 
 # --- Script Logic ---
+if systemctl is-active --quiet de_capture.service 2>/dev/null || pgrep -x de_capture >/dev/null 2>&1; then
+    log_error "de_capture.service is active - this legacy v4l2loopback script refuses to run."
+    log_warn "Stop the camera services with stop_rpi_cam.sh first, or use the frame bus."
+    exit 1
+fi
+
 TARGET_CAM_NAME="${CAM_LABEL_PREFIX}"
 TARGET_DEVICE=""
 

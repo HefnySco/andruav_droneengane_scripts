@@ -9,20 +9,20 @@ NC='\033[0m' # No Color
 
 # Script to stop the DroneEngage GPIO module service (no autostart change)
 
-echo -e "${YELLOW}Stopping de_rpi_gpio.service...${NC}"
+echo -e "${YELLOW}Stopping de_gpio.service...${NC}"
 
-# Stop de_rpi_gpio.service
-echo -e "${BLUE}Stopping de_rpi_gpio.service...${NC}"
-if sudo systemctl stop de_rpi_gpio.service; then
-  echo -e "${GREEN}de_rpi_gpio.service stopped successfully.${NC}"
+# Stop de_gpio.service
+echo -e "${BLUE}Stopping de_gpio.service...${NC}"
+if sudo systemctl stop de_gpio.service; then
+  echo -e "${GREEN}de_gpio.service stopped successfully.${NC}"
 else
-  echo -e "${RED}Failed to stop de_rpi_gpio.service.${NC}"
+  echo -e "${RED}Failed to stop de_gpio.service.${NC}"
 fi
 
-echo -e "${GREEN}de_rpi_gpio.service stopped.${NC}"
+echo -e "${GREEN}de_gpio.service stopped.${NC}"
 
 #User Info
 echo -e "${YELLOW}This script stops the following service:${NC}"
-echo -e "${BLUE} - de_rpi_gpio.service${NC}"
+echo -e "${BLUE} - de_gpio.service${NC}"
 echo -e "${YELLOW}This service runs the DroneEngage GPIO module.${NC}"
 echo -e "${YELLOW}This does not change its AutoStart setting.${NC}"

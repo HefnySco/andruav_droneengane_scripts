@@ -71,6 +71,24 @@ ALL_INSTANCES=( "200 1 7760 51003 51000" "201 2 7770 52003 52000" )
 INSTANCES=()
 for ((i=0; i<COUNT; i++)); do INSTANCES+=("${ALL_INSTANCES[i]}"); done
 
+# --- check the install before anything starts ---
+# A unit without the simulator (for example a production image) has no SITL
+# binary; stop here with a clear message, not after a 45 s port timeout.
+missing=()
+[ -x "$SITL_BIN" ]       || missing+=("$SITL_BIN")
+[ -f "$SITL_DEFAULTS" ]  || missing+=("$SITL_DEFAULTS")
+[ -x "$DE_COMM_BIN" ]    || missing+=("$DE_COMM_BIN")
+[ -x "$DE_MAVLINK_BIN" ] || missing+=("$DE_MAVLINK_BIN")
+for ((i=1; i<=COUNT; i++)); do
+    [ -f "$SIM_DIR/de_comm.${i}.config.module.json" ]    || missing+=("$SIM_DIR/de_comm.${i}.config.module.json")
+    [ -f "$SIM_DIR/de_mavlink.${i}.config.module.json" ] || missing+=("$SIM_DIR/de_mavlink.${i}.config.module.json")
+done
+if [ "${#missing[@]}" -gt 0 ]; then
+    log "${RED}" "ERROR: the simulator is not installed on this unit. Missing:"
+    for f in "${missing[@]}"; do log "${RED}" "  $f"; done
+    exit 1
+fi
+
 mkdir -p "$LOG_DIR"
 
 # 1. Stop any previous run (always stops ALL instances).
@@ -83,12 +101,19 @@ log "${BLUE}" "Cleaning old logs..."
 rm -rf "$LOG_DIR"/* 2>/dev/null || true
 
 # 3. Helpers.
+# wait_for_tcp_port <port> [timeout] [sitl_log]: stops early when the SITL
+# log shows that SITL exited, and prints the end of that log.
 wait_for_tcp_port() {
-    local port=$1 timeout=${2:-40}
+    local port=$1 timeout=${2:-40} sitl_log=${3:-}
     for ((i=1; i<=timeout; i++)); do
         if ss -tln 2>/dev/null | grep -q ":${port} "; then
             log "${GREEN}" "TCP port ${port} is listening (after ${i}s)"
             return 0
+        fi
+        if [ -n "$sitl_log" ] && grep -q "SITL EXITED" "$sitl_log" 2>/dev/null; then
+            log "${RED}" "ERROR: SITL exited before TCP port ${port} opened. End of ${sitl_log}:"
+            tail -n 5 "$sitl_log"
+            return 1
         fi
         sleep 1
     done
@@ -132,7 +157,7 @@ for row in "${INSTANCES[@]}"; do
     SITL_PIDS+=("$spid")
     log "${GREEN}" "SITL -I${inst} started (PID ${spid}, unit ${sitl_unit}); cwd: ${inst_dir}; log: $LOG_DIR/sitl.I${inst}.log"
 
-    wait_for_tcp_port "$port" 45 || { log "${RED}" "Aborting: SITL -I${inst} did not open TCP ${port}"; exit 1; }
+    wait_for_tcp_port "$port" 45 "$sitl_log" || { log "${RED}" "Aborting: SITL -I${inst} did not open TCP ${port}"; exit 1; }
 
     # --- start de_comm ---
     log "${BLUE}" "Starting de_comm instance ${n}..."

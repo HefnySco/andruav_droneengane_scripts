@@ -5,8 +5,9 @@
 #
 # LEGACY PATH (CA-0060): the default camera path is de_capture + the frame
 # bus and loads no v4l2loopback module. This script stays for the legacy
-# camera_manager_wrapper modes and for the framebus_to_v4l2 debug bridge,
-# which needs a virtual device while de_capture is running.
+# camera_manager_wrapper modes only. It refuses to run while
+# de_capture.service is active, so it cannot create competing virtual
+# devices on the frame-bus path.
 
 # --- Configuration ---
 NUM_DEVICES=8
@@ -20,6 +21,12 @@ GREEN='\033[1;32m'
 YELLOW='\033[1;33m'
 BLUE='\033[1;34m'
 NC='\033[0m'
+
+if systemctl is-active --quiet de_capture.service 2>/dev/null || pgrep -x de_capture >/dev/null 2>&1; then
+    echo -e "${RED}de_capture.service is active - this legacy v4l2loopback script refuses to run.${NC}"
+    echo -e "${YELLOW}Stop the camera services with stop_rpi_cam.sh first, or use the frame bus.${NC}"
+    exit 1
+fi
 
 echo -e "${BLUE}--- v4l2loopback Device Manager ---${NC}"
 

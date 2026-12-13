@@ -1,50 +1,35 @@
 #!/bin/bash
 
-# --- Display version for de_comm ---
-echo "✅ de_comm Version:"
-echo "-------------------"
-/home/pi/drone_engage_binary/de_comm/de_comm -v
-echo ""
+# List the versions of the DEPLOYED DroneEngage modules under ~/drone_engage.
+# These are the binaries the services run, not the build staging dir.
 
-# --- Display version for de_ardupilot ---
-echo "✅ de_ardupilot Version:"
-echo "------------------------"
-/home/pi/drone_engage_binary/de_mavlink/de_ardupilot -v
-echo ""
+DRONE_ENGAGE_DIR="/home/pi/drone_engage"
 
+# dir:binary pairs of every release module
+MODULES="
+de_comm:de_comm
+de_mavlink:de_ardupilot
+de_camera:de_camera
+de_capture:de_capture
+de_perceive:de_perceive
+de_sdr:de_sdr
+de_tracking:de_tracker
+de_telnet:de_telnet
+de_gpio:de_rpi_gpio
+"
 
-# --- Display version for de_camera ---
-echo "✅ de_camera Version:"
-echo "------------------------"
-/home/pi/drone_engage_binary/de_camera/de_camera -v
-echo ""
-
-
-# --- Display version for de_capture ---
-echo "✅ de_capture Version:"
-echo "-------------------------"
-/home/pi/drone_engage_binary/de_capture/de_capture -v
-echo ""
-
-
-# --- Display version for de_perceive ---
-echo "✅ de_perceive Version:"
-echo "-------------------------"
-/home/pi/drone_engage_binary/de_perceive/de_perceive -v
-echo ""
-
-
-# --- Display version for de_sdr ---
-echo "✅ de_sdr Version:"
-echo "------------------"
-/home/pi/drone_engage_binary/de_sdr/de_sdr -v
-echo ""
-
-# --- Display version for de_tracker ---
-echo "✅ de_tracker Version:"
-echo "----------------------"
-/home/pi/drone_engage_binary/de_tracking/de_tracker -v
-echo ""
+for entry in $MODULES; do
+    dir="${entry%%:*}"
+    binary="${entry#*:}"
+    path="$DRONE_ENGAGE_DIR/$dir/$binary"
+    echo "✅ $binary Version:"
+    echo "-------------------"
+    if [ -x "$path" ]; then
+        "$path" -v
+    else
+        echo "MISSING: $path"
+    fi
+    echo ""
+done
 
 echo "Done checking versions."
-

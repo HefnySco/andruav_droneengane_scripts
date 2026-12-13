@@ -4,7 +4,8 @@
 # v4l2loopback virtual camera "DE-THERMAL".
 #
 # LEGACY PATH (CA-0060): feeds a virtual camera, never the Raspberry Pi
-# camera - kept for debug and the legacy camera_manager_wrapper modes.
+# camera - kept for debug and the legacy camera_manager_wrapper modes. It
+# refuses to run while de_capture.service is active.
 
 # Color definitions for terminal output
 RED='\033[1;31m'
@@ -15,6 +16,12 @@ NC='\033[0m' # No Color
 
 CAM_LABEL_PREFIX="DE-THERMAL"
 TARGET_CAM_NAME="$CAM_LABEL_PREFIX"
+
+if systemctl is-active --quiet de_capture.service 2>/dev/null || pgrep -x de_capture >/dev/null 2>&1; then
+    echo -e "${RED}de_capture.service is active - this legacy v4l2loopback script refuses to run.${NC}"
+    echo -e "${YELLOW}Stop the camera services with stop_rpi_cam.sh first, or use the frame bus.${NC}"
+    exit 1
+fi
 
 echo -e "${YELLOW}Searching for virtual camera: ${TARGET_CAM_NAME}${NC}"
 

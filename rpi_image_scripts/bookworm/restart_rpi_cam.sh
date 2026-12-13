@@ -115,10 +115,11 @@ for s in $UNIT_SET; do
         echo -e "${GREEN}${s} restarted successfully.${NC}"
     else
         # Under a wrapper mode the starting camera_manager_wrapper runs
-        # sh_kill_all_camera_apps.sh, which kills the restart client
-        # itself (its cmdline matches 'de_camera') - the systemd job
-        # still completes. The kill sweep can also kill the first state
-        # probes, so probe again for up to 20 s before calling it failed.
+        # sh_kill_all_camera_apps.sh. Older kill-script revisions could
+        # kill the restart client through a broad de_camera match - the
+        # systemd job still completes. The kill sweep can also kill the
+        # first state probes in a mixed old/new script set, so probe again
+        # for up to 20 s before calling it failed.
         PROBED=false
         for i in 1 2 3 4 5 6 7 8 9 10; do
             sleep 2

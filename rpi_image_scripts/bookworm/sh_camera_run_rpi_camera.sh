@@ -96,7 +96,7 @@ fi
 # de_capture (CA-0060) owns the Raspberry Pi cameras on the default path.
 # This legacy script opens the physical camera directly - refuse while
 # de_capture or one of its workers is running.
-if pgrep -x de_capture >/dev/null 2>&1; then
+if systemctl is-active --quiet de_capture.service 2>/dev/null || pgrep -x de_capture >/dev/null 2>&1; then
     echo -e "${RED}de_capture owns the Raspberry Pi cameras - this legacy script must not open them.${NC}"
     echo -e "${YELLOW}Stop de_capture (stop_rpi_cam.sh) first, or read the frames through the frame bus.${NC}"
     exit 1

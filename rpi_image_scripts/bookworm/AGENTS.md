@@ -68,26 +68,144 @@ survive a reboot — a config route does. Once `stream` is routed, a
 video session open makes de_camera announce the served cam_id and the
 `follow_stream` `trk` channel routes itself for de_tracker.
 
+Systemd start sequence (CA-0112): `de_capture.service` is
+`Type=notify` — the manager sends `READY=1` only after every configured
+channel socket listens under `socket_dir`, so the consumers can never
+start before the frame bus exists. `de_camera.service`,
+`de_tracker.service` and `de_perceive.service` each carry
+`After=` + `Wants=de_capture.service`: they start after
+de_capture when both units start, and a manual consumer start pulls
+de_capture in. They do not carry `Requires=` or `PartOf=` (CA-0125):
+both relations stop the consumer when de_capture stops or restarts.
+Instead the consumer process stays running and reconnects to its
+frame-bus channel when the socket returns. This is the crash-recovery
+replacement — `Restart=on-failure` still restarts one crashed consumer
+alone, while a de_capture restart no longer kills the de_camera WebRTC
+peer. The camera control scripts still start and stop the full unit set
+explicitly. `de_tracker.service` additionally orders
+`After=de_perceive.service` with `Wants=` (not `Requires=`): the
+tracker reads de_perceive observations when perceive runs, but still
+starts on its own when perceive is absent or fails. `de_capture` needs
+a binary built with libsystemd — the build links sd_notify only when
+`libsystemd-dev` is present, and a no-libsystemd binary never sends
+READY so the notify unit would time out.
+
+### First deploy — a board that ran a legacy wrapper mode (CA-0117)
+
+Verified on rpi5 from `legacy:de_camera_teststream.service`
+(`camera_manager_wrapper -s` + ffmpeg testsrc2 → v4l2loopback + a
+wrapper-spawned de_camera):
+
+1. `sudo systemctl disable --now <legacy_mode_unit>` for the running
+   legacy camera unit — `legacy:de_camera_teststream.service` in the
+   test. Stop the other wrapper modes too if any are active.
+2. `sudo bash ~/scripts/sh_kill_all_camera_apps.sh` — kills leftover
+   rpicam-vid, ffmpeg feeders, camera_manager_wrapper and the
+   wrapper-spawned modules.
+3. Install the unit files:
+   `sudo cp ~/scripts/service/{de_capture,de_camera,de_tracker,de_perceive}.service /etc/systemd/system/`,
+   then `sudo systemctl daemon-reload`.
+4. Deploy a de_capture binary built with libsystemd into
+   `~/drone_engage/de_capture/de_capture` (versions before CA-0113 do
+   not read the overlay or write `state.json`), with
+   `de_capture.config.module.json` and any `.local` beside it.
+5. `sudo systemctl enable --now de_capture.service`, then
+   `sudo systemctl enable --now` each consumer in use
+   (`de_camera.service`, `de_tracker.service`, `de_perceive.service`) —
+   `Wants=`/`After=` order them after de_capture automatically.
+6. Verify: `systemctl is-active`/`is-enabled` shows all units
+   active+enabled, `pgrep -af 'rpicam-vid|ffmpeg|camera_manager_wrapper'`
+   returns nothing, and `<socket_dir>/state.json` lists every
+   configured camera and channel route.
+
 Direct device input stays a development option: the `legacy:<mode>`
 override, the `camera_manager_wrapper` unit files and the
 `sh_camera_run_*` / `sh_camera_create_named_vc.sh` scripts still run the
-`rpicam-vid` → `ffmpeg` → `v4l2loopback` chain — no release mode starts
-them.
+`rpicam-vid` → `ffmpeg` → `v4l2loopback` chain after
+`de_capture.service` is stopped — no release mode starts them.
 
-- `sh_camera_run_rpi_camera.sh [postprocess_file]` — **LEGACY** feeder.
-  Refuses while `de_capture` is active. Uses `--nopreview` to disable
-  on-screen display and save GPU/CPU resources on headless operation.
-  Optionally attaches a post-processing JSON (e.g., IMX500 MobileNet SSD).
-- `sh_camera_create_named_vc.sh` — **LEGACY**. Loads `v4l2loopback` with
-  8 named virtual cameras (DE-CAM1, DE-CAM2, DE-TRK, DE-RPI, DE-THERMAL,
-  DE-AI, DE-GIMBAL, test_stream).
-- `sh_kill_all_camera_apps.sh` — Kills rpicam-vid, de_capture, de_tracker,
-  de_ai_tracker, de_camera, framebus_to_v4l2, de_yolo_generic processes.
-- `sh_camera_run_gimbal_camera.sh` — **LEGACY** Gimbal RTSP → ffmpeg →
-  v4l2loopback.
-- `sh_camera_run_test_stream.sh` — **LEGACY** ffmpeg `testsrc2` pattern →
-  v4l2loopback virtual camera `test_stream` (synthetic test feed).
-- `sh_camera_senxor_thermal_run_on_vc.sh` — **LEGACY** thermal pipeline.
+- `sh_camera_run_rpi_camera.sh [postprocess_file]` — **LEGACY-GUARDED**
+  feeder. Refuses while `de_capture.service` is active. Uses
+  `--nopreview` to disable on-screen display and save GPU/CPU resources
+  on headless operation. Optionally attaches a post-processing JSON
+  (e.g., IMX500 MobileNet SSD).
+- `sh_camera_create_named_vc.sh` — **LEGACY-GUARDED**. Loads
+  `v4l2loopback` with 8 named virtual cameras (DE-CAM1, DE-CAM2, DE-TRK,
+  DE-RPI, DE-THERMAL, DE-AI, DE-GIMBAL, test_stream). Refuses while
+  `de_capture.service` is active.
+- `sh_camera_list_virtual_videos.sh` — **CURRENT** read-only diagnostic.
+  Lists virtual video nodes; it starts no process and loads no module.
+- `sh_kill_all_camera_apps.sh` — **CURRENT** cleanup tool. Kills
+  rpicam-vid, de_capture, de_tracker, de_ai_tracker, de_camera,
+  framebus_to_v4l2, de_yolo_generic and ffmpeg processes. Its de_camera
+  match is narrow and does not match `de_cameras.py`.
+- `sh_camera_run_gimbal_camera.sh` — **LEGACY-GUARDED** Gimbal RTSP →
+  ffmpeg → v4l2loopback. Refuses while `de_capture.service` is active.
+- `sh_camera_run_test_stream.sh` — **LEGACY-GUARDED** ffmpeg `testsrc2`
+  pattern → v4l2loopback virtual camera `test_stream` (synthetic test
+  feed). Refuses while `de_capture.service` is active.
+- `sh_camera_senxor_thermal_run_on_vc.sh` — **LEGACY-GUARDED** thermal
+  pipeline. Refuses while `de_capture.service` is active.
+- `sh_stream_from_camera.sh` — **LEGACY-GUARDED** libcamera/gstreamer
+  debug feeder. Refuses while `de_capture.service` is active.
+
+### Script inventory and status (CA-0132)
+
+Statuses: **current** means safe and supported on a de_capture image
+(unrelated helpers are current because they do not touch the camera
+pipeline); **legacy-guarded** means the script is a legacy/debug tool
+and refuses to run while `de_capture.service` is active; **retired**
+means the script is archived under `not_used_but_useful/`.
+
+| Script | Status | Role |
+|---|---|---|
+| `create_ap.sh` | current | hostapd/dnsmasq AP image helper; unrelated to the camera pipeline. |
+| `de_cam_control.sh` | current | Camera-mode dispatcher; release modes use de_capture units. |
+| `de_gpio_control.sh` | current | de_rpi_gpio action dispatcher. |
+| `de_service_control.sh` | current | Core DroneEngage service dispatcher. |
+| `de_snd_control.sh` | current | de_snd action dispatcher. |
+| `de_telnet_control.sh` | current | de_telnet action dispatcher. |
+| `disable_de_gpio.sh` | current | Disables and stops de_rpi_gpio. |
+| `disable_de_snd.sh` | current | Disables and stops de_snd. |
+| `disable_de_telnet.sh` | current | Disables and stops de_telnet. |
+| `disable_droneengage_service.sh` | current | Disables and stops the core comm/mavlink/camera units; camera-mode cleanup stays with `stop_rpi_cam.sh`. |
+| `enable_and_restart_de_gpio.sh` | current | Enables and starts de_rpi_gpio. |
+| `enable_and_restart_de_snd.sh` | current | Enables and starts de_snd. |
+| `enable_and_restart_de_telnet.sh` | current | Enables and starts de_telnet. |
+| `enable_and_restart_rpi_cam.sh` | current | Selects a camera mode; release modes use de_capture and remove conflicting legacy units. |
+| `enable_and_restart_services.sh` | current | Enables and starts core comm/mavlink/camera units; `de_camera.service` pulls de_capture through systemd. |
+| `hlp_check_open_ports.sh` | current | Read-only network diagnostic helper. |
+| `hlp_delete_file_instances.sh` | current | Destructive file cleanup helper; unrelated to the camera pipeline. |
+| `hlp_reset_oem.sh` | current | OEM image reset orchestrator. |
+| `isBullseye.sh` | current | Raspberry Pi OS codename check. |
+| `restart_de_gpio.sh` | current | Restarts de_rpi_gpio. |
+| `restart_de_snd.sh` | current | Restarts de_snd. |
+| `restart_de_telnet.sh` | current | Restarts de_telnet. |
+| `restart_droneengage_services.sh` | current | Restarts core comm/mavlink/camera units; camera-mode restart uses `restart_rpi_cam.sh`. |
+| `restart_rpi_cam.sh` | current | Restarts the full selected camera mode, de_capture first. |
+| `sh_camera_create_named_vc.sh` | legacy-guarded | Loads the eight legacy v4l2loopback nodes. |
+| `sh_camera_list_virtual_videos.sh` | current | Read-only virtual-video diagnostic. |
+| `sh_camera_run_gimbal_camera.sh` | legacy-guarded | Gimbal RTSP → ffmpeg → v4l2loopback feeder. |
+| `sh_camera_run_rpi_camera.sh` | legacy-guarded | rpicam-vid → ffmpeg → v4l2loopback feeder. |
+| `sh_camera_run_test_stream.sh` | legacy-guarded | ffmpeg test pattern → v4l2loopback feeder. |
+| `sh_camera_senxor_thermal_run_on_vc.sh` | legacy-guarded | Thermal sensor → ffmpeg → v4l2loopback feeder. |
+| `sh_clean_logs.sh` | current | Destructive OEM log/image cleanup; unrelated to the camera pipeline. |
+| `sh_kill_all_camera_apps.sh` | current | Camera-process cleanup sweep; the narrow de_camera match excludes `de_cameras.py`. |
+| `sh_reset_config_local_files.sh` | current | Removes module `.local` identity files. |
+| `sh_start_simulators.sh` | current | Starts the Pi SITL simulator instances. |
+| `sh_stop_simulators.sh` | current | Stops the Pi SITL simulator instances. |
+| `sh_stream_from_camera.sh` | legacy-guarded | gstreamer/libcamera physical-camera debug feeder. |
+| `sh_update_de_comm_config_in_sim.sh` | current | Copies identity fields into simulator de_comm configs. |
+| `stop_de_gpio.sh` | current | Stops de_rpi_gpio without changing autostart. |
+| `stop_de_snd.sh` | current | Stops de_snd without changing autostart. |
+| `stop_de_telnet.sh` | current | Stops de_telnet without changing autostart. |
+| `stop_droneengage_services.sh` | current | Stops core comm/mavlink/camera units; camera-mode stop uses `stop_rpi_cam_only.sh` or `stop_rpi_cam.sh`. |
+| `stop_rpi_cam.sh` | current | Stops and disables every capture-path and legacy camera unit. |
+| `stop_rpi_cam_only.sh` | current | Stops every capture-path and legacy camera unit without changing autostart. |
+| `wifi_clean_all_non_ap.sh` | current | Deletes non-AP NetworkManager profiles. |
+| `wifi_start_ap.sh` | current | Starts the NetworkManager AP mode. |
+| `wifi_use_wlan.sh` | current | Switches NetworkManager from AP mode to a client network. |
+| `not_used_but_useful/sh_camera_run_on_vc.sh` | retired | Old indexed rpicam-vid feeder, kept only as reference. |
 
 ### Kernel Note (IMX500)
 
@@ -197,6 +315,54 @@ And hold the kernel package: `sudo apt-mark hold raspberrypi-kernel`.
   `de_plugin_mavlink_configurator` to read/write de_mavlink FCB
   connection and MAVLink ID settings.
 
+### Cameras Page Helper (`de_cameras.py`)
+
+Python helper the Cockpit `de_plugin_cameras` page calls through
+`cockpit.spawn` with superuser. Python 3 standard library only.
+
+- `de_cameras.py get` — Prints one JSON object: `cameras` (live from
+  `<socket_dir>/state.json`, else the `camera.camera_list` block),
+  `channels` (name, route, policy, consumers), `modules` (unit name,
+  installed = unit file exists, enabled, active, channel, route),
+  `video` (the camera keys de_camera streams, from
+  `de_camera.config.cameras.json` or the module config), `vision`
+  (`auto` when trk is `follow_stream`, else `fixed` plus the camera
+  key), `land` (the fixed Precision Landing camera key),
+  `perceive_channel` (the configured de_perceive channel),
+  `perceive_channel_ok` (true only when de_perceive reads `trk`) and
+  `legacy_active` (true when a `LEGACY_CAM_SERVICES` unit is active).
+- `de_cameras.py apply '<json>' [--dry-run]` — Saves page edits:
+  `{"video": ["<key>"], "vision": {"mode": "auto|fixed",
+  "camera": "<key>"}, "land": "<key>", "modules": {"<name>":
+  true|false}}`. Every part except `modules` is optional. `video`
+  writes one fixed `stream_<key>` de_capture channel for each camera,
+  drops `stream_<key>` channels that left the set, and writes the
+  matching framebus `camera_list` in `de_camera.config.cameras.json`.
+  `vision` writes only the shared `trk` channel: `auto` means
+  `follow_stream` with no fixed route; `fixed` means policy `fixed`
+  and the selected camera. `land` is always fixed. The helper never
+  writes a separate de_perceive route. When de_perceive reads a channel
+  other than `trk`, a vision change refuses with a clear message.
+- The legacy apply form stays accepted for one release:
+  `{"channels": {"<ch>": "<camera>|\"\"|follow_stream"}, "modules":
+  {"<name>": true|false}}` (the get array forms are accepted too).
+- Both overlay writes use temp + rename and keep one `.bak`. The
+  commented `de_capture.config.module.json` and
+  `de_camera.config.module.json` files are never written. `de_capture`
+  restarts only when its overlay file changes; `de_camera` restarts
+  only when its overlay file changes. Only units that changed get
+  `enable --now` / `disable --now`. While a legacy unit is active,
+  apply refuses and changes nothing. `--dry-run` prints the planned
+  writes, restarts and unit changes and does nothing.
+- Module → channel map: `de_camera` → `stream` for the legacy view,
+  `de_tracker` → `trk` (a `follow_stream` policy shows as
+  `same-as-video`), `de_precland` → `land`, `de_ir_camera` → `ir`,
+  `de_perceive` → `trk` (the shared Tracker + AI source; the configured
+  channel is reported only through `perceive_channel` /
+  `perceive_channel_ok`).
+- Camera keys are lowercased on the way in; a camera name or cam_id
+  resolves to its key.
+
 ## Production Restore — droneengage.local de_capture Test (CA-0075)
 
 droneengage.local production runs the legacy `de_camera_imx_ai.service`
@@ -284,3 +450,13 @@ the way back. Stop rpi5's `de_*` services before powering production on
 - WiFi connection names follow the pattern `Wifi_<SSID>_Conn`.
 - The AP connection is always named `hotspot`.
 - All scripts are POSIX-compatible bash; no bashisms beyond arrays.
+
+## Test camera set (testcam)
+
+`de_cameras.py testcam status|on|off` controls the v4l2loopback test camera:
+`de_testcam_feed.service` (ffmpeg testsrc2 -> /dev/video99) plus
+`de_testcam.conf` (modprobe.d entry creating video99 as TestCam2 at boot).
+de_capture needs a `testcam` camera entry (v4l2, device_path /dev/video99,
+on_demand) with a `test` channel routed to it; de_camera needs a TestCam
+camera_list entry on frame_bus_channel test. The Cockpit Cameras page has
+the Test Camera card that drives these commands.
