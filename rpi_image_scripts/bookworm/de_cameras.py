@@ -34,7 +34,9 @@ apply takes the new page contract:
    "vision": {"mode": "fixed", "camera": "testcam2"},
    "land": "c270",
    "ir": "c270",
-   "modules": {"de_camera": true, "de_tracker": false}}
+   "modules": {"de_camera": true, "de_tracker": false},
+   "add_cameras": [{"device": "/dev/video2", "name": "C270"}],
+   "remove_cameras": ["c270"]}
 Every part except modules is optional. video writes one fixed
 stream_<key> de_capture channel per camera and one framebus entry per
 camera in de_camera.config.cameras.json. vision mode auto writes trk as
@@ -43,6 +45,16 @@ camera. land and ir are always fixed; ir is the RGB camera that
 de_ir_camera reads on the "ir" channel for the thermal/RGB fusion
 ("" clears the route). de_perceive must read trk; the helper never
 writes a separate route for it.
+
+add_cameras and remove_cameras edit the de_capture camera_list. The
+helper copies the effective list into the de_capture overlay and edits
+it there (the commented module config stays as it is). An added camera
+gets a v4l2 on_demand entry with "device_path" set to the device given:
+a /dev/v4l/by-path or by-id link, or /dev/videoN ("video2" and "2" are
+accepted too). The device must exist and be a video capture node that
+no entry selects yet. A removed camera leaves the video set, its
+stream_<key> channel drops out, and every other route to it is cleared
+(trk goes back to follow_stream). Both need de_capture in list mode.
 
 The legacy form stays accepted for one release:
   {"channels": {"stream": "cam0", "trk": "follow_stream", "ir": ""},
@@ -372,6 +384,7 @@ def annotate_camera_device_paths(cameras, entries):
         if entry is not None and isinstance(entry.get("device_path"), str):
             device_path = entry.get("device_path").strip()
         exists = bool(device_path) and os.path.exists(device_path)
+        cam["in_list"] = entry is not None
         cam["device_path"] = device_path
         cam["path_exists"] = exists
         cam["resolved_node"] = (canonical_video_node(os.path.realpath(device_path))
@@ -385,7 +398,8 @@ def _c_string(raw):
 def probe_v4l2_node(node):
     """VIDIOC_QUERYCAP for one node. capture_node is true only for a
     streaming video-capture node; metadata-only nodes stay false."""
-    result = {"driver": "", "card": "", "capture_node": False}
+    result = {"driver": "", "card": "", "capture_node": False,
+              "can_capture": False}
     try:
         fd = os.open(node, os.O_RDWR | os.O_NONBLOCK)
     except OSError:
@@ -400,6 +414,8 @@ def probe_v4l2_node(node):
         result["card"] = _c_string(buf[16:48])
         _, capabilities, device_caps = struct.unpack_from("III", buf, 80)
         caps = device_caps or capabilities
+        result["can_capture"] = bool(
+            caps & V4L2_CAP_VIDEO_CAPTURE and caps & V4L2_CAP_STREAMING)
         result["capture_node"] = bool(
             caps & V4L2_CAP_VIDEO_CAPTURE and caps & V4L2_CAP_STREAMING
             and result["driver"] not in NON_CAMERA_DRIVERS)
@@ -735,6 +751,8 @@ def collect_state():
         "video": resolved_video_keys(video_entries, cameras, channels,
                                      socket_dir),
         "unassigned_devices": unassigned,
+        "capture_entries": camera_entries,
+        "capture_has_list": capture_has_list,
         "perceive_channel": perceive_ch,
         "ir_sensor": ir_sensor_state(),
         "legacy_active": [u for u in LEGACY_CAM_SERVICES if unit_active(u)],
@@ -1009,6 +1027,170 @@ def build_camera_overlay(state, video_keys):
     return overlay
 
 
+NEW_CAMERA_PARAMS = {"backend": "v4l2", "policy": "on_demand",
+                     "width": 640, "height": 480, "fps": 15}
+DEVICE_PATH_RE = re.compile(r"^/dev/[A-Za-z0-9_.:@+/-]+$")
+LOOPBACK_DRIVERS = ("v4l2 loopback", "v4l2loopback")
+
+
+def normalize_device_ref(raw):
+    """A device the user names: /dev/videoN, videoN or N (any case), or
+    another /dev path such as a /dev/v4l/by-path link (kept as given)."""
+    if not isinstance(raw, str) or not raw.strip():
+        fail("add_cameras needs a 'device' for each camera")
+    text = raw.strip()
+    match = (re.fullmatch(r"(?:/dev/)?video([0-9]+)", text, re.IGNORECASE)
+             or re.fullmatch(r"([0-9]+)", text))
+    if match:
+        return f"/dev/video{int(match.group(1))}"
+    if (not DEVICE_PATH_RE.match(text)
+            or "/../" in text + "/" or "/./" in text + "/"):
+        fail(f"invalid device path '{raw}' (use /dev/videoN or a /dev/v4l link)")
+    return text
+
+
+def entry_aliases(entry, index):
+    key = capture_entry_key(entry, index)
+    return _aliases(key, entry.get("cam_id") or key, entry.get("name"))
+
+
+def unique_camera_key(base, used):
+    key = base if valid_key(base) else ("cam_" + base)[:32].strip("_")
+    if not valid_key(key):
+        key = "cam"
+    candidate, n = key, 2
+    while candidate in used:
+        suffix = f"_{n}"
+        candidate = key[:32 - len(suffix)] + suffix
+        n += 1
+    return candidate
+
+
+def unique_camera_name(base, used):
+    candidate, n = base, 2
+    while candidate.lower() in used:
+        candidate = f"{base} {n}"
+        n += 1
+    return candidate
+
+
+def new_camera_entry(raw, entries):
+    """One camera_list entry for an add_cameras item."""
+    if isinstance(raw, str):
+        raw = {"device": raw}
+    if not isinstance(raw, dict):
+        fail("add_cameras needs objects like {\"device\": \"/dev/video2\"}")
+    device = normalize_device_ref(raw.get("device"))
+    if not os.path.exists(device):
+        fail(f"device {device} not found")
+    real = os.path.realpath(device)
+    node = canonical_video_node(real)
+    probe = probe_v4l2_node(real)
+    usable = probe["capture_node"] or (
+        probe["can_capture"] and probe["driver"] in LOOPBACK_DRIVERS)
+    if not usable:
+        fail(f"device {device} ({node}) is not a video capture node")
+    for i, entry in enumerate(entries):
+        if entry_selects_node(entry, node, probe["card"]):
+            fail(f"device {device} ({node}) is already in the camera list "
+                 f"as '{capture_entry_key(entry, i)}'")
+
+    name = raw.get("name")
+    name = name.strip() if isinstance(name, str) else ""
+    if not name:
+        name = probe["card"].strip() or os.path.basename(node)
+    name = name[:64]
+    used_keys = {capture_entry_key(e, i) for i, e in enumerate(entries)}
+    used_names = {str(e.get("name", "")).lower() for e in entries}
+    name = unique_camera_name(name, used_names)
+    key = unique_camera_key(capture_slugify(name).lower(), used_keys)
+    return {"name": name, "device_path": device, "key": key, "cam_id": key}
+
+
+def plan_camera_list(data, state):
+    """(entries, added_keys, removed_keys) or None when the request does
+    not edit the camera list."""
+    adds = data.get("add_cameras")
+    removes = data.get("remove_cameras")
+    if adds is None and removes is None:
+        return None
+    if adds is not None and not isinstance(adds, list):
+        fail("apply json needs 'add_cameras' as an array")
+    if removes is not None and not isinstance(removes, list):
+        fail("apply json needs 'remove_cameras' as an array")
+    if not state["capture_has_list"]:
+        fail("de_capture has no camera_list (it scans for cameras); "
+             "add a camera_list to its config before adding or removing cameras")
+
+    entries = [copy_overlay(e) for e in state["capture_entries"]
+               if isinstance(e, dict)]
+    removed = []
+    for raw in removes or []:
+        ref = str(raw or "").strip().lower()
+        if not ref:
+            fail("remove_cameras needs camera keys")
+        found = None
+        for i, entry in enumerate(entries):
+            if _aliases(ref) & entry_aliases(entry, i):
+                found = i
+                break
+        if found is None:
+            fail(f"camera '{raw}' is not in the de_capture camera list")
+        removed.append(capture_entry_key(entries[found], found))
+        del entries[found]
+
+    added = []
+    for raw in adds or []:
+        entry = new_camera_entry(raw, entries)
+        entries.append(entry)
+        added.append(entry["key"])
+    return entries, added, removed
+
+
+def apply_camera_list(overlay, entries, added, removed, state):
+    """Write the edited camera_list and the per-camera params into the
+    de_capture overlay; drop what belonged to removed cameras."""
+    camera = _dict(overlay.get("camera"))
+    overlay["camera"] = camera
+    camera["camera_list"] = entries
+    capture = _dict(overlay.get("capture"))
+    overlay["capture"] = capture
+    cameras = _dict(capture.get("cameras"))
+    for key in removed:
+        cameras.pop(key, None)
+    for key in added:
+        cameras[key] = dict(NEW_CAMERA_PARAMS)
+    if cameras:
+        capture["cameras"] = cameras
+    else:
+        capture.pop("cameras", None)
+    channels = _dict(capture.get("channels"))
+    for key in removed:
+        channels.pop(f"stream_{key}", None)
+    if channels:
+        capture["channels"] = channels
+
+
+def removed_route_edits(state, removed):
+    """Channel edits that clear every route to a removed camera."""
+    if not removed:
+        return {}
+    aliases = set()
+    for cam in state["cameras"]:
+        cam_aliases = _aliases(cam.get("key"), cam.get("cam_id"), cam.get("name"))
+        if cam_aliases & set(removed):
+            aliases |= cam_aliases
+    aliases |= set(removed)
+    edits = {}
+    for name, cfg in effective_routes(state).items():
+        if name.startswith("stream_"):
+            continue
+        if cfg and _aliases(cfg) & aliases:
+            edits[name] = ({"camera": "", "policy": FOLLOW_STREAM}
+                           if name == "trk" else {"camera": "", "policy": "fixed"})
+    return edits
+
+
 def plan_modules(req_modules, state):
     enable, disable = [], []
     known = {m["name"]: m for m in state["modules"]}
@@ -1048,7 +1230,9 @@ def plan_apply(data):
              f"({', '.join(state['legacy_active'])}); refusing to change "
              "the camera setup")
 
-    new_form = any(k in data for k in ("video", "vision", "land", "ir"))
+    list_edit = plan_camera_list(data, state)
+    new_form = any(k in data for k in ("video", "vision", "land", "ir",
+                                       "add_cameras", "remove_cameras"))
     legacy_form = "channels" in data
     if new_form and legacy_form:
         fail("use either video/vision/land/ir or the legacy channels form, not both")
@@ -1076,6 +1260,13 @@ def plan_apply(data):
         if "ir" in data:
             channel_edits["ir"] = {"camera": normalize_ir(data.get("ir"), state),
                                    "policy": "fixed"}
+        if list_edit is not None and list_edit[2]:
+            removed = list_edit[2]
+            for name, edit in removed_route_edits(state, removed).items():
+                channel_edits.setdefault(name, edit)
+            base_video = video_keys if video_keys is not None else state["video"]
+            if any(k in removed for k in base_video):
+                video_keys = [k for k in base_video if k not in removed]
     else:
         req_channels = normalize_legacy_channels(data.get("channels"))
         requested_edits = legacy_channel_edits(req_channels, state)
@@ -1107,6 +1298,8 @@ def plan_apply(data):
     capture_overlay = copy_overlay(state["overlay"])
     if video_keys is not None or channel_edits:
         capture_overlay = build_capture_overlay(state, video_keys, channel_edits)
+    if list_edit is not None:
+        apply_camera_list(capture_overlay, *list_edit, state)
     write_capture_overlay = capture_overlay != state["overlay"]
 
     camera_overlay = copy_overlay(state["camera_overlay"])
@@ -1139,6 +1332,9 @@ def plan_apply(data):
         plan["vision"] = wanted_vision
     if wanted_land is not None:
         plan["land"] = wanted_land
+    if list_edit is not None:
+        plan["added"] = list_edit[1]
+        plan["removed"] = list_edit[2]
     return plan
 
 
@@ -1192,7 +1388,9 @@ def do_apply(data, dry_run):
               "write_overlay": plan["write_overlay"],
               "write_camera_overlay": plan["write_camera_overlay"],
               "restart": plan["restart"],
-              "enable": plan["enable"], "disable": plan["disable"]}
+              "enable": plan["enable"], "disable": plan["disable"],
+              "added": plan.get("added", []),
+              "removed": plan.get("removed", [])}
     if errors:
         result["errors"] = errors
         print(json.dumps(result, indent=2))
