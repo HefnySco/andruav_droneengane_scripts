@@ -17,6 +17,7 @@ The tool:
 - Locks the file during update to avoid concurrent writes.
 - Writes to a temporary file and atomically renames it over the original.
 - Optionally updates the `"auth_ip"` field when a non-empty server value is provided.
+- Optionally updates the `"auth_port"` field (a JSON number) when `--port <port>` is given; without the flag the port stays unchanged.
 - Can process multiple files in a single invocation.
 
 ## Build
@@ -36,7 +37,7 @@ g++ -std=c++17 -O2 -o updateConfig updateConfig.cpp -lstdc++fs
 ## Usage
 
 ```bash
-./updateConfig <username> <access_code> <server> <config_file_path> [<config_file_path> ...]
+./updateConfig <username> <access_code> <server> [--port <port>] <config_file_path> [<config_file_path> ...]
 ```
 
 - `username`: New value for the `"userName"` field.

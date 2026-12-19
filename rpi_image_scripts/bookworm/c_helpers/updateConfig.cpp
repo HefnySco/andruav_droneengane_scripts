@@ -39,7 +39,7 @@ bool checkDiskSpace(const std::string& file_path) {
 }
 
 // Function to update a single config file using text replacement
-bool updateConfigFile(const std::string& file_path, const std::string& username, const std::string& access_code, const std::string& server) {
+bool updateConfigFile(const std::string& file_path, const std::string& username, const std::string& access_code, const std::string& server, const std::string& port) {
     // Check disk space
     if (!checkDiskSpace(file_path)) {
         return false;
@@ -86,6 +86,7 @@ bool updateConfigFile(const std::string& file_path, const std::string& username,
     std::regex username_pattern("\"userName\"\\s*:\\s*\"([^\"]*)\"");
     std::regex accesscode_pattern("\"accessCode\"\\s*:\\s*\"([^\"]*)\"");
     std::regex authip_pattern("\"auth_ip\"\\s*:\\s*\"([^\"]*)\"");
+    std::regex authport_pattern("\"auth_port\"\\s*:\\s*([0-9]+)");
 
     std::string current_content = content;
 
@@ -149,6 +150,27 @@ bool updateConfigFile(const std::string& file_path, const std::string& username,
         }
     }
 
+
+    // Replace auth_port only if port is not empty (stored as a JSON number, unquoted)
+    if (!port.empty()) {
+        if (std::regex_search(current_content, authport_pattern)) {
+            std::string new_content = std::regex_replace(
+                current_content,
+                authport_pattern,
+                "\"auth_port\": " + port
+            );
+            if (new_content != current_content) {
+                std::cout << "Updated 'auth_port' to '" << port << "' in " << file_path << std::endl;
+            } else {
+                std::cout << "'auth_port' already set to '" << port << "' in " << file_path << std::endl;
+            }
+            updated = true;
+            current_content = new_content;
+        } else {
+            std::cerr << "Warning: 'auth_port' field not found in " << file_path << std::endl;
+        }
+    }
+
     std::string final_content = current_content;
 
     if (!updated) {
@@ -189,7 +211,7 @@ bool updateConfigFile(const std::string& file_path, const std::string& username,
 int main(int argc, char** argv) {
     // Check for at least username, access_code, server, and one file path
     if (argc < 5) {
-        std::cerr << "Usage: " << argv[0] << " <username> <access_code> <server> <config_file_path> [<config_file_path> ...]" << std::endl;
+        std::cerr << "Usage: " << argv[0] << " <username> <access_code> <server> [--port <port>] <config_file_path> [<config_file_path> ...]" << std::endl;
         return 1;
     }
 
@@ -197,11 +219,28 @@ int main(int argc, char** argv) {
     std::string access_code = argv[2];
     std::string server = argv[3];
 
-    // Process each file path starting from argv[4]
+    // Optional --port <port> flag before the file list; absent or empty leaves auth_port unchanged
+    std::string port;
+    int first_file_index = 4;
+    if (argc > 5 && std::string(argv[4]) == "--port") {
+        port = argv[5];
+        first_file_index = 6;
+        if (port.find_first_not_of("0123456789") != std::string::npos || port.empty()) {
+            std::cerr << "Error: --port must be a number, got '" << port << "'" << std::endl;
+            return 1;
+        }
+    }
+
+    if (first_file_index >= argc) {
+        std::cerr << "Usage: " << argv[0] << " <username> <access_code> <server> [--port <port>] <config_file_path> [<config_file_path> ...]" << std::endl;
+        return 1;
+    }
+
+    // Process each file path starting from the first file argument
     bool all_success = true;
-    for (int i = 4; i < argc; ++i) {
+    for (int i = first_file_index; i < argc; ++i) {
         std::string file_path = argv[i];
-        if (!updateConfigFile(file_path, username, access_code, server)) {
+        if (!updateConfigFile(file_path, username, access_code, server, port)) {
             all_success = false;
         }
     }
