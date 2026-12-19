@@ -455,8 +455,25 @@ the way back. Stop rpi5's `de_*` services before powering production on
 
 `de_cameras.py testcam status|on|off` controls the v4l2loopback test camera:
 `de_testcam_feed.service` (ffmpeg testsrc2 -> /dev/video99) plus
-`de_testcam.conf` (modprobe.d entry creating video99 as TestCam2 at boot).
+`de_testcam.conf` (modprobe.d entry creating video99 as TestVideo at boot).
 de_capture needs a `testcam` camera entry (v4l2, device_path /dev/video99,
-on_demand) with a `test` channel routed to it; de_camera needs a TestCam
+on_demand) with a `test` channel routed to it; de_camera needs a TestVideo
 camera_list entry on frame_bus_channel test. The Cockpit Cameras page has
 the Test Camera card that drives these commands.
+
+The test camera (TestVideo) is always part of the de_capture camera list:
+`de_cameras.py apply` refuses to remove it and puts it back on every
+camera list write, and `testcam on` adds it back when an older edit took
+it out. The Video cameras set (or "Send to de_camera" on the card)
+attaches it to de_camera or not.
+
+## CSI cameras (IMX500, Pi camera modules)
+
+`de_cameras.py get` lists CSI cameras that no camera entry uses as
+`csi_cameras`. The poll reads sysfs only (`/sys/bus/i2c/devices/*` with a
+v4l-subdev and a sensor driver name; the devicetree path is the libcamera
+id). Do not call `rpicam-hello --list-cameras` in a poll: it opens
+libcamera and can stop a camera that streams. `apply` with
+`{"add_cameras": [{"csi": "<id or model>"}]}` probes rpicam-hello once,
+restores the module config entry for that camera when there is one, or
+else writes a new `rpicam_vid` entry with `--camera N`.

@@ -52,7 +52,15 @@ it there (the commented module config stays as it is). An added camera
 gets a v4l2 on_demand entry with "device_path" set to the device given:
 a /dev/v4l/by-path or by-id link, or /dev/videoN ("video2" and "2" are
 accepted too). The device must exist and be a video capture node that
-no entry selects yet. A removed camera leaves the video set, its
+no entry selects yet. {"csi": "<libcamera id or model>"} adds a CSI
+camera (IMX500 or a normal Pi camera) that rpicam-hello --list-cameras
+lists; get reports those as "csi_cameras" [{"kind","ref","index","name",
+"device","backend","saved"}]. When the module config holds an entry for
+it ("saved"), that entry comes back as it was, with its params; else a
+new rpicam_vid entry gets --camera N. The test camera (/dev/video99) is
+always part of the de_capture list: a remove of it is refused and every
+camera list write puts it back. Video cameras (de_camera) attach it or
+not. A removed camera leaves the video set, its
 stream_<key> channel drops out, and every other route to it is cleared
 (trk goes back to follow_stream). Both need de_capture in list mode.
 
@@ -385,6 +393,7 @@ def annotate_camera_device_paths(cameras, entries):
             device_path = entry.get("device_path").strip()
         exists = bool(device_path) and os.path.exists(device_path)
         cam["in_list"] = entry is not None
+        cam["test"] = entry_is_testcam(entry)
         cam["device_path"] = device_path
         cam["path_exists"] = exists
         cam["resolved_node"] = (canonical_video_node(os.path.realpath(device_path))
@@ -751,6 +760,9 @@ def collect_state():
         "video": resolved_video_keys(video_entries, cameras, channels,
                                      socket_dir),
         "unassigned_devices": unassigned,
+        "csi_cameras": detected_csi_cameras(module_cfg, overlay,
+                                            camera_entries, capture_has_list),
+        "capture_module_cfg": module_cfg,
         "capture_entries": camera_entries,
         "capture_has_list": capture_has_list,
         "perceive_channel": perceive_ch,
@@ -826,6 +838,7 @@ def public_state(state):
         "land": effective_routes(state).get("land", ""),
         "ir": effective_routes(state).get("ir", ""),
         "unassigned_devices": state["unassigned_devices"],
+        "csi_cameras": state["csi_cameras"],
         "perceive_channel": state["perceive_channel"],
         "perceive_channel_ok": state["perceive_channel"] == "trk",
         "ir_sensor": state["ir_sensor"],
@@ -1029,8 +1042,178 @@ def build_camera_overlay(state, video_keys):
 
 NEW_CAMERA_PARAMS = {"backend": "v4l2", "policy": "on_demand",
                      "width": 640, "height": 480, "fps": 15}
-DEVICE_PATH_RE = re.compile(r"^/dev/[A-Za-z0-9_.:@+/-]+$")
-LOOPBACK_DRIVERS = ("v4l2 loopback", "v4l2loopback")
+RPICAM_VID_BINARIES = ("/usr/local/bin/rpicam-vid", "/usr/bin/rpicam-vid")
+IMX500_POST_PROCESS = "/home/pi/rpicam-apps/assets/imx500_mobilenet_ssd.json"
+LIST_CAMERAS_TOOLS = ("/usr/local/bin/rpicam-hello", "/usr/bin/rpicam-hello",
+                      "/usr/bin/libcamera-hello")
+LIST_CAMERAS_RE = re.compile(r"^\s*(\d+)\s*:\s*(\S+).*\((/[^)]+)\)\s*$")
+
+
+I2C_DEVICES_DIR = "/sys/bus/i2c/devices"
+DEVICETREE_ROOT = "/sys/firmware/devicetree"
+# image sensor driver names; a lens (VCM) driver such as dw9807 also has
+# a v4l-subdev and must not count as a camera
+CSI_SENSOR_RE = re.compile(r"^(imx|ov|ar|gc|os|s5k|hm|sc|vd)\d", re.IGNORECASE)
+
+
+def sysfs_csi_cameras():
+    """CSI sensors from sysfs, without opening the camera:
+    [{"index", "id", "model"}]. id is the devicetree path, the same as the
+    libcamera camera id. index is the place in the id order; the add step
+    reads the exact --camera index from rpicam-hello."""
+    cams = []
+    try:
+        names = sorted(os.listdir(I2C_DEVICES_DIR))
+    except OSError:
+        return []
+    for name in names:
+        dev = os.path.join(I2C_DEVICES_DIR, name)
+        try:
+            subdevs = [n for n in os.listdir(os.path.join(dev, "video4linux"))
+                       if n.startswith("v4l-subdev")]
+        except OSError:
+            continue
+        if not subdevs:
+            continue
+        node = os.path.realpath(os.path.join(dev, "of_node"))
+        if not node.startswith(DEVICETREE_ROOT + "/base/"):
+            continue
+        model = read_sysfs_value(os.path.join(dev, "name")) or ""
+        model = model.split()[0] if model else ""
+        if not CSI_SENSOR_RE.match(model):
+            continue
+        cams.append({"id": node[len(DEVICETREE_ROOT):], "model": model})
+    cams.sort(key=lambda c: c["id"])
+    for i, cam in enumerate(cams):
+        cam["index"] = i
+    return cams
+
+
+def list_csi_cameras(probe=False):
+    """Pi camera-connector (CSI) cameras: [{"index", "id", "model"}].
+    The page poll reads sysfs only (probe False): rpicam-hello
+    --list-cameras opens libcamera and can disturb a camera that is
+    streaming. The add step probes with rpicam-hello for the exact
+    --camera index, and falls back to sysfs. The IMX500 and the normal Pi
+    cameras (imx708, imx219, ov5647, ...) have no /dev/videoN capture node
+    of their own, so the v4l2 scan cannot list them. A USB camera that
+    libcamera also lists is left out: its id is not a /base/ path."""
+    if not probe:
+        return sysfs_csi_cameras()
+    for tool in LIST_CAMERAS_TOOLS:
+        if not os.path.isfile(tool):
+            continue
+        try:
+            proc = subprocess.run([tool, "--list-cameras"], capture_output=True,
+                                  text=True, timeout=8)
+        except (OSError, subprocess.SubprocessError):
+            return []
+        cams = []
+        for line in (proc.stdout or "").splitlines():
+            match = LIST_CAMERAS_RE.match(line)
+            if match and match.group(3).startswith("/base/"):
+                cams.append({"index": int(match.group(1)), "id": match.group(3),
+                             "model": match.group(2)})
+        return cams or sysfs_csi_cameras()
+    return sysfs_csi_cameras()
+
+
+def camera_params_table(module_cfg, overlay):
+    """capture.cameras params per lowercase key, overlay fields over the
+    module config fields (as de_capture merges them)."""
+    params = {}
+    for block in (_dict(_dict(module_cfg.get("capture")).get("cameras")),
+                  _dict(_dict(overlay.get("capture")).get("cameras"))):
+        for key, value in block.items():
+            if isinstance(value, dict):
+                params.setdefault(str(key).lower(), {}).update(value)
+    return params
+
+
+def entry_params(entry, index, params):
+    key = capture_entry_key(entry, index)
+    return (params.get(key) or params.get(str(entry.get("cam_id") or "").lower())
+            or {})
+
+
+def rpicam_camera_index(cam_params):
+    """The --camera N an rpicam_vid entry passes (0 when it passes none)."""
+    match = re.search(r"--camera\s+(\d+)", str(cam_params.get("args") or ""))
+    return int(match.group(1)) if match else 0
+
+
+def entry_selects_csi(entry, index, cam, params):
+    """True when a camera_list entry owns this CSI camera: its device_name
+    is a part of the libcamera id or model (as in de_capture), or the slug
+    of the id (the scan-mode name); or it is an rpicam_vid entry with no
+    device_name on the same --camera index."""
+    if not isinstance(entry, dict):
+        return False
+    wanted = entry.get("device_name")
+    if isinstance(wanted, str) and wanted.strip():
+        wanted = wanted.strip().lower()
+        return (wanted in cam["id"].lower() or wanted in cam["model"].lower()
+                or wanted == capture_slugify(cam["id"]))
+    cam_params = entry_params(entry, index, params)
+    if str(cam_params.get("backend", "")).lower() != "rpicam_vid":
+        return False
+    if entry.get("device_path") or entry.get("device_num") is not None:
+        return False
+    return rpicam_camera_index(cam_params) == cam["index"]
+
+
+def saved_csi_entry(module_cfg, overlay, entries, cam):
+    """(key, entry) of a module config camera_list entry for this CSI
+    camera that the effective list does not hold, or None. The page adds
+    it back as it was, with its module config params."""
+    saved = _dict(module_cfg.get("camera")).get("camera_list")
+    if not isinstance(saved, list):
+        return None
+    params = camera_params_table(module_cfg, overlay)
+    used = set()
+    for i, entry in enumerate(entries):
+        if isinstance(entry, dict):
+            used |= entry_aliases(entry, i)
+    for i, entry in enumerate(saved):
+        if not isinstance(entry, dict) or entry_aliases(entry, i) & used:
+            continue
+        if entry_selects_csi(entry, i, cam, params):
+            return capture_entry_key(entry, i), entry
+    return None
+
+
+def detected_csi_cameras(module_cfg, overlay, entries, has_list):
+    """CSI cameras that are connected but not in the camera list:
+    [{"kind": "csi", "ref", "index", "name", "device", "saved"}]. saved is
+    the module config key the add restores, or "" for a new entry."""
+    if not has_list:
+        return []
+    params = camera_params_table(module_cfg, overlay)
+    out = []
+    for cam in list_csi_cameras():
+        if any(entry_selects_csi(e, i, cam, params) for i, e in enumerate(entries)):
+            continue
+        saved = saved_csi_entry(module_cfg, overlay, entries, cam)
+        out.append({"kind": "csi", "ref": cam["id"], "index": cam["index"],
+                    "name": cam["model"], "device": cam["id"],
+                    "backend": "rpicam_vid", "saved": saved[0] if saved else ""})
+    return out
+
+
+def new_csi_params(cam):
+    """de_capture params for a new CSI camera: rpicam_vid, the backend the
+    production IMX500 uses, with --camera N for the connector."""
+    binary = next((b for b in RPICAM_VID_BINARIES if os.path.isfile(b)),
+                  RPICAM_VID_BINARIES[0])
+    params = {"backend": "rpicam_vid", "binary": binary,
+              "policy": "on_demand", "width": 640, "height": 480, "fps": 15}
+    if cam["index"]:
+        params["args"] = f"--camera {cam['index']}"
+    if cam["model"].lower() == "imx500":
+        params.update({"policy": "warm", "width": 832, "height": 600})
+        if os.path.isfile(IMX500_POST_PROCESS):
+            params["post_process_file"] = IMX500_POST_PROCESS
+    return params
 
 
 def normalize_device_ref(raw):
@@ -1074,12 +1257,46 @@ def unique_camera_name(base, used):
     return candidate
 
 
-def new_camera_entry(raw, entries):
-    """One camera_list entry for an add_cameras item."""
+def new_csi_camera_entry(raw, entries, state):
+    """(entry, params) for a connected CSI camera: the saved module config
+    entry when there is one (params None - its module config params stay),
+    else a new rpicam_vid entry."""
+    wanted = str(raw.get("csi") or "").strip()
+    cams = list_csi_cameras(probe=True)
+    cam = next((c for c in cams if c["id"] == wanted), None) or next(
+        (c for c in cams if c["model"].lower() == wanted.lower()), None)
+    if cam is None:
+        fail(f"CSI camera '{wanted}' not found (rpicam-hello --list-cameras)")
+    module_cfg = state["capture_module_cfg"]
+    params = camera_params_table(module_cfg, state["overlay"])
+    for i, entry in enumerate(entries):
+        if entry_selects_csi(entry, i, cam, params):
+            fail(f"CSI camera {cam['model']} is already in the camera list "
+                 f"as '{capture_entry_key(entry, i)}'")
+    saved = saved_csi_entry(module_cfg, state["overlay"], entries, cam)
+    if saved:
+        return copy_overlay(saved[1]), None
+    name = raw.get("name")
+    name = name.strip()[:64] if isinstance(name, str) and name.strip() else cam["model"]
+    used_keys = {capture_entry_key(e, i) for i, e in enumerate(entries)}
+    used_names = {str(e.get("name", "")).lower() for e in entries}
+    name = unique_camera_name(name, used_names)
+    key = unique_camera_key(capture_slugify(name).lower(), used_keys)
+    entry = {"name": name, "device_name": cam["id"].lower(),
+             "key": key, "cam_id": key}
+    return entry, new_csi_params(cam)
+
+
+def new_camera_entry(raw, entries, state=None):
+    """(camera_list entry, capture params or None) for an add_cameras item:
+    {"device": ...} for a V4L2 node, or {"csi": <libcamera id or model>}
+    for a CSI camera that rpicam-hello lists."""
     if isinstance(raw, str):
         raw = {"device": raw}
     if not isinstance(raw, dict):
         fail("add_cameras needs objects like {\"device\": \"/dev/video2\"}")
+    if raw.get("csi") is not None:
+        return new_csi_camera_entry(raw, entries, state)
     device = normalize_device_ref(raw.get("device"))
     if not os.path.exists(device):
         fail(f"device {device} not found")
@@ -1104,7 +1321,8 @@ def new_camera_entry(raw, entries):
     used_names = {str(e.get("name", "")).lower() for e in entries}
     name = unique_camera_name(name, used_names)
     key = unique_camera_key(capture_slugify(name).lower(), used_keys)
-    return {"name": name, "device_path": device, "key": key, "cam_id": key}
+    return ({"name": name, "device_path": device, "key": key, "cam_id": key},
+            dict(NEW_CAMERA_PARAMS))
 
 
 def plan_camera_list(data, state):
@@ -1136,14 +1354,19 @@ def plan_camera_list(data, state):
                 break
         if found is None:
             fail(f"camera '{raw}' is not in the de_capture camera list")
+        if entry_is_testcam(entries[found]):
+            fail("the test camera is always part of de_capture and cannot be "
+                 "removed; untick it under Video cameras to detach it from "
+                 "de_camera")
         removed.append(capture_entry_key(entries[found], found))
         del entries[found]
 
-    added = []
+    added = {}
     for raw in adds or []:
-        entry = new_camera_entry(raw, entries)
+        entry, params = new_camera_entry(raw, entries, state)
         entries.append(entry)
-        added.append(entry["key"])
+        added[capture_entry_key(entry, len(entries) - 1)] = params
+    added.update(ensure_testcam(entries, state["capture_module_cfg"]))
     return entries, added, removed
 
 
@@ -1158,8 +1381,13 @@ def apply_camera_list(overlay, entries, added, removed, state):
     cameras = _dict(capture.get("cameras"))
     for key in removed:
         cameras.pop(key, None)
-    for key in added:
-        cameras[key] = dict(NEW_CAMERA_PARAMS)
+    for key, params in added.items():
+        # a restored entry keeps its module config params: drop any
+        # override so the field-by-field merge does not change them
+        if params is None:
+            cameras.pop(key, None)
+        else:
+            cameras[key] = params
     if cameras:
         capture["cameras"] = cameras
     else:
@@ -1242,7 +1470,7 @@ def plan_apply(data):
     wanted_land = None
     channel_edits = {}
 
-    if new_form:
+    if not legacy_form:
         if "video" in data:
             video_keys = normalize_video(data.get("video"), state)
         if "vision" in data:
@@ -1333,7 +1561,7 @@ def plan_apply(data):
     if wanted_land is not None:
         plan["land"] = wanted_land
     if list_edit is not None:
-        plan["added"] = list_edit[1]
+        plan["added"] = list(list_edit[1])
         plan["removed"] = list_edit[2]
     return plan
 
@@ -1404,21 +1632,65 @@ TESTCAM_DEVICE = "/dev/video99"
 TESTCAM_VIDEO_NR = 99
 
 
-def testcam_cam_id(module_cfg):
+def entry_is_testcam(entry):
+    if not isinstance(entry, dict):
+        return False
+    try:
+        if int(entry.get("device_num", -1)) == TESTCAM_VIDEO_NR:
+            return True
+    except (TypeError, ValueError):
+        pass
+    path = entry.get("device_path")
+    return (isinstance(path, str) and bool(path.strip())
+            and canonical_video_node(os.path.realpath(path.strip())) == TESTCAM_DEVICE)
+
+
+def testcam_cam_id(entries):
     """The cam_id of the camera_list entry bound to the loopback device."""
-    cameras = (module_cfg.get("camera") or {}).get("camera_list") or []
-    for entry in cameras:
-        try:
-            if int(entry.get("device_num", -1)) == TESTCAM_VIDEO_NR:
-                return entry.get("cam_id") or entry.get("key")
-        except (TypeError, ValueError):
-            continue
+    for i, entry in enumerate(entries):
+        if entry_is_testcam(entry):
+            return entry.get("cam_id") or capture_entry_key(entry, i)
     return None
+
+
+TESTCAM_DEFAULT_ENTRY = {"name": "TestVideo", "device_num": TESTCAM_VIDEO_NR,
+                         "key": "testcam", "cam_id": "testcam"}
+TESTCAM_DEFAULT_PARAMS = {"backend": "v4l2", "device_path": TESTCAM_DEVICE,
+                          "policy": "on_demand", "width": 640, "height": 480,
+                          "fps": 15}
+
+
+def testcam_entry_for(module_cfg):
+    """(entry, params or None) the camera list must hold for the test
+    camera, or None when this unit has no test camera. The module config
+    entry wins (params None - its module config params stay)."""
+    saved = _dict(module_cfg.get("camera")).get("camera_list")
+    for entry in saved if isinstance(saved, list) else []:
+        if entry_is_testcam(entry):
+            return copy_overlay(entry), None
+    if os.path.exists(TESTCAM_DEVICE):
+        return dict(TESTCAM_DEFAULT_ENTRY), dict(TESTCAM_DEFAULT_PARAMS)
+    return None
+
+
+def ensure_testcam(entries, module_cfg):
+    """The test camera is always part of de_capture: append it to entries
+    when it is missing. Returns {key: params} for what it appended."""
+    if any(entry_is_testcam(e) for e in entries):
+        return {}
+    found = testcam_entry_for(module_cfg)
+    if found is None:
+        return {}
+    entry, params = found
+    entries.append(entry)
+    return {capture_entry_key(entry, len(entries) - 1): params}
 
 
 def testcam_state():
     module_cfg = load_jsonc(CAPTURE_CONFIG) if os.path.isfile(CAPTURE_CONFIG) else {}
-    cam_id = testcam_cam_id(module_cfg)
+    overlay = load_strict_json(CAPTURE_OVERLAY)
+    entries, _has_list = capture_camera_list_state(module_cfg, overlay)
+    cam_id = testcam_cam_id(entries)
     cam_state = None
     cam_fps = 0.0
     cam_key = None
@@ -1458,6 +1730,22 @@ def testcam_state():
     }
 
 
+def ensure_testcam_in_capture():
+    """Put the test camera back in the de_capture list when an older edit
+    took it out. Returns the keys it added."""
+    state = collect_state()
+    if not state["capture_has_list"] or state["legacy_active"]:
+        return []
+    if any(entry_is_testcam(e) for e in state["capture_entries"]):
+        return []
+    plan = plan_apply({"add_cameras": []})
+    if not plan["write_overlay"]:
+        return []
+    write_json_file(CAPTURE_OVERLAY, plan["overlay"])
+    systemctl("restart", CAPTURE_UNIT)
+    return plan.get("added", [])
+
+
 def do_testcam(op):
     if op == "status":
         print(json.dumps(testcam_state(), indent=2))
@@ -1471,6 +1759,10 @@ def do_testcam(op):
         rc, _, err = systemctl("enable", "--now", TESTCAM_UNIT)
         if rc != 0:
             errors.append(f"enable {TESTCAM_UNIT}: {err or rc}")
+        try:
+            ensure_testcam_in_capture()
+        except OSError as e:
+            errors.append(f"add the test camera to de_capture: {e}")
     else:
         rc, _, err = systemctl("disable", "--now", TESTCAM_UNIT)
         if rc != 0:
