@@ -1042,6 +1042,8 @@ def build_camera_overlay(state, video_keys):
 
 NEW_CAMERA_PARAMS = {"backend": "v4l2", "policy": "on_demand",
                      "width": 640, "height": 480, "fps": 15}
+DEVICE_PATH_RE = re.compile(r"^/dev/[A-Za-z0-9_.:@+/-]+$")
+LOOPBACK_DRIVERS = ("v4l2 loopback", "v4l2loopback")
 RPICAM_VID_BINARIES = ("/usr/local/bin/rpicam-vid", "/usr/bin/rpicam-vid")
 IMX500_POST_PROCESS = "/home/pi/rpicam-apps/assets/imx500_mobilenet_ssd.json"
 LIST_CAMERAS_TOOLS = ("/usr/local/bin/rpicam-hello", "/usr/bin/rpicam-hello",
